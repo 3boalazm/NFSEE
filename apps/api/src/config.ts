@@ -19,8 +19,13 @@ export const config = {
   publicWebUrl: required('PUBLIC_WEB_URL', 'http://localhost:3000').replace(/\/$/, ''),
   appSecret: required('APP_SECRET', isProd ? undefined : 'dev-only-secret'),
   otpDevLog: !isProd && process.env.OTP_DEV_LOG === 'true',
-  // Required in production: without it nobody can receive a sign-in code.
-  resendApiKey: isProd ? required('RESEND_API_KEY') : process.env.RESEND_API_KEY || null,
+  // Without it in production, sign-in returns 503 (public profiles keep working).
+  resendApiKey: process.env.RESEND_API_KEY || null,
+  // Comma-separated emails that become platform admins when they sign in (bootstrap for production).
+  platformAdminEmails: (process.env.PLATFORM_ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
   // Must be on a domain verified in Resend. For a quick test without a domain use
   // "NFSEE <onboarding@resend.dev>" (Resend only delivers that to your own account email).
   mailFrom: process.env.MAIL_FROM || 'NFSEE <onboarding@resend.dev>',

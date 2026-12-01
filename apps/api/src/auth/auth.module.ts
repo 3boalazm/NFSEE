@@ -99,10 +99,12 @@ export class AuthService {
     });
     if (consumed.count === 0) throw new BadRequestException('Code already used');
 
+    // Emails in PLATFORM_ADMIN_EMAILS are promoted on sign-in (never demoted here).
+    const bootstrapAdmin = config.platformAdminEmails.includes(email);
     const user = await this.prisma.user.upsert({
       where: { email },
-      create: { email, lastLoginAt: new Date() },
-      update: { lastLoginAt: new Date() },
+      create: { email, lastLoginAt: new Date(), isPlatformAdmin: bootstrapAdmin },
+      update: { lastLoginAt: new Date(), ...(bootstrapAdmin ? { isPlatformAdmin: true } : {}) },
     });
     if (user.status !== 'ACTIVE') throw new BadRequestException('Account suspended');
 

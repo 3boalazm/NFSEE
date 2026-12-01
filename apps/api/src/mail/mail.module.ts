@@ -26,6 +26,10 @@ export class MailService {
   /** Sends or throws. Use for mail the user is waiting on (sign-in codes). */
   async send(mail: OutgoingMail): Promise<{ id: string | null }> {
     if (!this.enabled) {
+      if (config.isProd) {
+        this.logger.error(`RESEND_API_KEY is not set; ${mail.tag} email not sent`);
+        throw new ServiceUnavailableException('Email is not configured yet. Please try again later.');
+      }
       this.logger.log(`[dev, not sent] to=${mail.to} subject="${mail.subject}"`);
       return { id: null };
     }

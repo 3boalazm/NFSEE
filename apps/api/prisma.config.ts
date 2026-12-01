@@ -13,7 +13,8 @@ export default defineConfig({
     seed: 'tsx prisma/seed.ts',
   },
   datasource: {
-    url: process.env['DATABASE_URL'],
+    // CLI (migrations) prefers Neon's direct connection; the app itself uses pooled DATABASE_URL.
+    url: process.env['DATABASE_URL_UNPOOLED'] ?? process.env['DATABASE_URL'],
     shadowDatabaseUrl: process.env['SHADOW_DATABASE_URL'],
   },
 });
