@@ -69,17 +69,18 @@ describe('ThrottleGuard', () => {
   });
 
   it('uses the shared store when available', async () => {
-    const shared: CounterStore = { hit: vi.fn(async () => ({ count: 99, resetAt: Date.now() + 1000 })) };
+    const hit = vi.fn(async () => ({ count: 99, resetAt: Date.now() + 1000 }));
+    const shared: CounterStore = { hit };
     await expect(guard(5, shared).canActivate(ctx().context)).rejects.toBeInstanceOf(HttpException);
-    expect(shared.hit).toHaveBeenCalledOnce();
+    expect(hit).toHaveBeenCalledOnce();
   });
 
   it('falls back to memory when the shared store fails', async () => {
-    const shared: CounterStore = { hit: vi.fn(async () => Promise.reject(new Error('down'))) };
-    const g = guard(5, shared);
+    const hit = vi.fn(async () => Promise.reject(new Error('down')));
+    const g = guard(5, { hit });
     await expect(g.canActivate(ctx().context)).resolves.toBe(true);
     await expect(g.canActivate(ctx().context)).resolves.toBe(true);
     // circuit open: Redis isn't retried on every request
-    expect(shared.hit).toHaveBeenCalledOnce();
+    expect(hit).toHaveBeenCalledOnce();
   });
 });

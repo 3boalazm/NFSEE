@@ -16,6 +16,7 @@ function check(name, cond, detail) {
   } else {
     failed++;
     console.log(`  ✗ ${name}`, detail ?? '');
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=smoke::${name} ${JSON.stringify(detail ?? '').slice(0, 300)}`);
   }
 }
 

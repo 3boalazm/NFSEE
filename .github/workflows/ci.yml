@@ -31,9 +31,11 @@ jobs:
       DATABASE_URL: postgresql://nfsee:nfsee@localhost:5432/nfsee
       PUBLIC_WEB_URL: http://localhost:3000
       PORT: '4000'
+      # dev-mode sign-in codes are returned to the smoke test
+      OTP_DEV_LOG: 'true'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -71,8 +73,8 @@ jobs:
     env:
       API_URL: http://localhost:4000
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -81,7 +83,11 @@ jobs:
           # postinstall only generates the Prisma client; no database needed
           DATABASE_URL: postgresql://unused:unused@localhost:5432/unused
       - name: Typecheck
-        run: npx tsc --noEmit -p apps/web/tsconfig.json
+        working-directory: apps/web
+        # PageProps / LayoutProps are generated route types
+        run: |
+          npx next typegen
+          npx tsc --noEmit
       - name: Lint
         run: npm run lint -w web
       - name: Build
