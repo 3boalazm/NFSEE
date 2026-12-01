@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import { put } from '@vercel/blob';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -33,8 +34,8 @@ function sniff(buf: Buffer): string | null {
 }
 
 /**
- * Local-disk storage for development. Production swaps this for an
- * S3-compatible implementation with the same `save` contract.
+ * Vercel Blob when BLOB_READ_WRITE_TOKEN is set (production: serverless functions
+ * have no persistent disk); local disk otherwise (development).
  */
 @Injectable()
 export class StorageService {
@@ -45,8 +46,20 @@ export class StorageService {
     if (file.size > MAX_BYTES) throw new BadRequestException('Image must be 4 MB or smaller');
     const type = sniff(file.buffer);
     if (!type || !ALLOWED[type]) throw new BadRequestException('Use a JPG, PNG or WebP image');
-    await mkdir(this.root, { recursive: true });
     const name = `${randomUUID()}.${ALLOWED[type]}`;
+
+    if (config.blobToken) {
+      // Profile photos are meant to be public; the random name makes URLs unguessable.
+      const blob = await put(`images/${name}`, file.buffer, {
+        access: 'public',
+        contentType: type,
+        token: config.blobToken,
+        cacheControlMaxAge: 60 * 60 * 24 * 365,
+      });
+      return blob.url;
+    }
+
+    await mkdir(this.root, { recursive: true });
     await writeFile(join(this.root, name), file.buffer);
     return `/api/uploads/${name}`;
   }

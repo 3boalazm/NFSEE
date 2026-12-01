@@ -34,4 +34,6 @@ export const config = {
   inviteTtlDays: 14,
   consentPolicyVersion: '2026-12-01',
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
+  // Set automatically when a Vercel Blob store is connected to the project.
+  blobToken: process.env.BLOB_READ_WRITE_TOKEN || null,
 };
