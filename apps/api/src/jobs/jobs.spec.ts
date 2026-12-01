@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { dayKeyIn, endOfDayIn } from '../common/time.js';
 import { followUpDigestEmail, orderStatusEmail, privacyVerifyEmail } from '../mail/templates-ops.js';
 import { fingerprint } from '../monitoring/monitoring.module.js';
-import { canTransition, priceFor } from '../orders/orders.module.js';
+import { canTransition } from '../orders/orders.module.js';
+import { DEFAULT_ORDER_SETTINGS, instructionsFor, mergeOrderSettings, quote, validateOrderSettings } from '../orders/order-settings.js';
 
 describe('time helpers', () => {
   it('end of day is computed in Cairo, not UTC', () => {
@@ -26,11 +27,15 @@ describe('orders', () => {
     expect(canTransition('PENDING', 'SHIPPED')).toBe(false);
   });
 
-  it('prices in piastres with shipping', () => {
-    const p = priceFor('PVC_STANDARD', 3);
-    expect(p.total).toBe(p.unitPrice * 3 + p.shipping);
-    expect(p.currency).toBe('EGP');
-    expect(() => priceFor('SECURE', 1)).toThrow();
+  it('quotes in piastres with shipping, free shipping and limits', () => {
+    const st = { ...DEFAULT_ORDER_SETTINGS, freeShippingFromQty: 10 };
+    const p = quote(st, 'PVC_STANDARD', 3);
+    expect(p.total).toBe(st.cardTypes.PVC_STANDARD.unitPrice * 3 + st.shipping);
+    expect(quote(st, 'PVC_STANDARD', 10).shipping).toBe(0);
+    expect(() => quote(st, 'SECURE', 1)).toThrow();
+    expect(() => quote(st, 'PVC_STANDARD', st.maxQuantity + 1)).toThrow();
+    const metalOff = { ...st, cardTypes: { ...st.cardTypes, METAL: { enabled: false, unitPrice: 1 } } };
+    expect(() => quote(metalOff, 'METAL', 1)).toThrow();
   });
 });
 
@@ -67,5 +72,57 @@ describe('ops emails', () => {
     const base = { number: 'ORD-ABC123', status: 'PENDING', quantity: 2, total: 'EGP 770', orderUrl: 'https://x/o' };
     expect(orderStatusEmail('en', { ...base, paymentInstructions: 'InstaPay: nfsee@instapay' }).html).toContain('nfsee@instapay');
     expect(orderStatusEmail('en', base).html).not.toContain('How to pay');
+  });
+});
+
+describe('order settings', () => {
+  const valid = () => JSON.parse(JSON.stringify(DEFAULT_ORDER_SETTINGS));
+
+  it('accepts the defaults', () => {
+    expect(validateOrderSettings(valid())).toEqual(DEFAULT_ORDER_SETTINGS);
+  });
+
+  it('lists every problem at once', () => {
+    const s = valid();
+    s.cardTypes.PVC_STANDARD.enabled = false;
+    s.cardTypes.METAL.enabled = false;
+    s.paymentMethods.INSTAPAY.enabled = true;
+    s.shipping = -5;
+    try {
+      validateOrderSettings(s);
+      throw new Error('should fail');
+    } catch (e) {
+      const msg = (e as { getResponse: () => { message: string[] } }).getResponse().message;
+      expect(msg).toEqual(
+        expect.arrayContaining([
+          'Enable at least one card type',
+          'Add payment details for InstaPay before enabling it',
+          expect.stringContaining('Shipping'),
+        ]),
+      );
+    }
+  });
+
+  it('requires a price for enabled card types and at least one payment method', () => {
+    const s = valid();
+    s.cardTypes.METAL.unitPrice = 0;
+    s.paymentMethods.CASH_ON_DELIVERY.enabled = false;
+    expect(() => validateOrderSettings(s)).toThrow();
+  });
+
+  it('merges older stored JSON over defaults', () => {
+    const m = mergeOrderSettings({ shipping: 5000, cardTypes: { METAL: { unitPrice: 99900 } } });
+    expect(m.shipping).toBe(5000);
+    expect(m.cardTypes.METAL).toEqual({ enabled: true, unitPrice: 99900 });
+    expect(m.cardTypes.PVC_STANDARD).toEqual(DEFAULT_ORDER_SETTINGS.cardTypes.PVC_STANDARD);
+  });
+
+  it('shows instructions in the viewer language with fallback', () => {
+    const s = valid();
+    s.paymentMethods.INSTAPAY = { enabled: true, instructionsEn: 'Pay to x@instapay', instructionsAr: '' };
+    expect(instructionsFor(s, 'INSTAPAY', 'ar')).toBe('Pay to x@instapay');
+    s.paymentMethods.INSTAPAY.instructionsAr = 'ادفع على x@instapay';
+    expect(instructionsFor(s, 'INSTAPAY', 'ar')).toBe('ادفع على x@instapay');
+    expect(instructionsFor(s, 'CASH_ON_DELIVERY', 'en')).toBeNull();
   });
 });

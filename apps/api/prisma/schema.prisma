@@ -683,6 +683,16 @@ enum PaymentStatus {
 // Operations
 // ─────────────────────────────────────────────────────────────
 
+// Platform settings edited from the admin console (e.g. key "orders": prices, payment methods)
+model AppSetting {
+  key         String   @id
+  value       Json
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  @@map("app_settings")
+}
+
 // Server errors grouped by fingerprint (built-in error monitoring)
 model ErrorEvent {
   id          String    @id @default(cuid())

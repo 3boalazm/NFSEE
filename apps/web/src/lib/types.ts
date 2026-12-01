@@ -193,6 +193,8 @@ export type PaymentStatus = "UNPAID" | "PAID" | "REFUNDED";
 export interface OrderCatalog {
   currency: string;
   shipping: number;
+  /** orders with at least this many cards ship free; null = never */
+  freeShippingFromQty: number | null;
   maxQuantity: number;
   cardTypes: { type: OrderCardType; unitPrice: number }[];
   paymentMethods: { method: PaymentMethod; instructions: string | null }[];

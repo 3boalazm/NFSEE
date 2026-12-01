@@ -61,20 +61,7 @@ export const config = {
     errorEvents: 90,
   },
   privacyVerifyTtlDays: 7,
-
-  // Card orders. Amounts in piastres (1 EGP = 100). Override with env (whole EGP).
-  orders: {
-    currency: 'EGP',
-    unitPrice: {
-      PVC_STANDARD: intEnv('PRICE_PVC_EGP', 350) * 100,
-      METAL: intEnv('PRICE_METAL_EGP', 1200) * 100,
-    } as Record<string, number>,
-    shipping: intEnv('SHIPPING_EGP', 70) * 100,
-    maxQuantity: 500,
-    // Payment details shown to the customer. A method is offered only when its details are set.
-    instapay: multiline(process.env.PAYMENT_INSTAPAY),
-    bankTransfer: multiline(process.env.PAYMENT_BANK),
-  },
+  // Card prices and payment methods are edited in the admin console (app_settings, key "orders").
 };
 
 function intEnv(name: string, fallback: number): number {
@@ -82,7 +69,3 @@ function intEnv(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
-/** Env values can't easily hold line breaks; accept a literal backslash-n as one. */
-function multiline(v: string | undefined): string | null {
-  return v ? v.replace(/\\n/g, '\n').trim() || null : null;
-}

@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Package,
   ScrollText,
+  Settings,
   ShieldAlert,
   Users,
 } from "lucide-react";
@@ -49,6 +50,7 @@ const NAV: {
     icon: Bug,
     badge: { key: "errors", className: "bg-red-100 text-red-700", title: "Open errors" },
   },
+  { href: "/admin/settings", label: "Settings", icon: Settings },
 ];
 
 export function AdminNav({ email, badges = {}, children }: { email: string; badges?: AdminNavBadges; children: React.ReactNode }) {

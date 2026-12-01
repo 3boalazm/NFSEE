@@ -11,6 +11,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -41,6 +42,14 @@ import { Throttle } from '../common/throttle.js';
 import { config } from '../config.js';
 import { CardsModule, cardUrls } from '../cards/cards.module.js';
 import {
+  instructionsFor,
+  ORDERABLE_TYPES,
+  type OrderSettings,
+  OrderSettingsService,
+  PAYMENT_METHODS,
+  quote,
+} from './order-settings.js';
+import {
   type CardOrder,
   OrderStatus,
   PaymentMethod,
@@ -52,13 +61,13 @@ import { formatMoney, orderStatusEmail } from '../mail/templates-ops.js';
 import { NotificationsService } from '../notifications/notifications.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
-const ORDERABLE_TYPES = ['PVC_STANDARD', 'METAL'] as const;
 
 class CreateOrderDto {
   @IsIn(ORDERABLE_TYPES)
   cardType: (typeof ORDERABLE_TYPES)[number];
 
-  @Type(() => Number) @IsInt() @Min(1) @Max(config.orders.maxQuantity)
+  // the configurable limit is enforced by quote()
+  @Type(() => Number) @IsInt() @Min(1) @Max(1000)
   quantity: number;
 
   @IsEnum(PaymentMethod)
@@ -118,26 +127,17 @@ export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return TRANSITIONS[from].includes(to);
 }
 
-export function priceFor(cardType: string, quantity: number) {
-  const unitPrice = config.orders.unitPrice[cardType];
-  if (!unitPrice) throw new BadRequestException('This card type is not available to order');
-  const shipping = config.orders.shipping;
-  return { unitPrice, shipping, total: unitPrice * quantity + shipping, currency: config.orders.currency };
-}
-
-function paymentMethods() {
-  const m: { method: PaymentMethod; instructions: string | null }[] = [{ method: 'CASH_ON_DELIVERY', instructions: null }];
-  if (config.orders.instapay) m.push({ method: 'INSTAPAY', instructions: config.orders.instapay });
-  if (config.orders.bankTransfer) m.push({ method: 'BANK_TRANSFER', instructions: config.orders.bankTransfer });
-  return m;
-}
-
-function paymentInstructions(order: Pick<CardOrder, 'paymentMethod' | 'number'>, locale: 'en' | 'ar'): string | null {
-  const details = paymentMethods().find((m) => m.method === order.paymentMethod)?.instructions;
+/** Payment details shown to the customer, in their language. */
+function paymentText(settings: OrderSettings, order: Pick<CardOrder, 'paymentMethod' | 'number'>, locale: 'en' | 'ar'): string | null {
+  const details = instructionsFor(settings, order.paymentMethod, locale);
   if (!details) return null;
   return locale === 'ar'
-    ? `طريقة الدفع:\n${details}\nاكتب رقم الطلب ${order.number} في ملاحظة التحويل.`
-    : `How to pay:\n${details}\nPut order number ${order.number} in the transfer note.`;
+    ? `طريقة الدفع:
+${details}
+اكتب رقم الطلب ${order.number} في ملاحظة التحويل.`
+    : `How to pay:
+${details}
+Put order number ${order.number} in the transfer note.`;
 }
 
 const ORDER_INCLUDE = {
@@ -154,15 +154,26 @@ export class OrdersService {
     private readonly audit: AuditService,
     private readonly mail: MailService,
     private readonly notifications: NotificationsService,
+    private readonly settings: OrderSettingsService,
   ) {}
 
-  catalog() {
+  private async localeOf(userId: string): Promise<'en' | 'ar'> {
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { locale: true } });
+    return u?.locale ?? 'en';
+  }
+
+  async catalog(user: AuthUser) {
+    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id)]);
     return {
-      currency: config.orders.currency,
-      shipping: config.orders.shipping,
-      maxQuantity: config.orders.maxQuantity,
-      cardTypes: ORDERABLE_TYPES.map((t) => ({ type: t, unitPrice: config.orders.unitPrice[t]! })),
-      paymentMethods: paymentMethods(),
+      currency: settings.currency,
+      shipping: settings.shipping,
+      freeShippingFromQty: settings.freeShippingFromQty,
+      maxQuantity: settings.maxQuantity,
+      cardTypes: ORDERABLE_TYPES.filter((t) => settings.cardTypes[t].enabled).map((t) => ({ type: t, unitPrice: settings.cardTypes[t].unitPrice })),
+      paymentMethods: PAYMENT_METHODS.filter((m) => settings.paymentMethods[m].enabled).map((m) => ({
+        method: m,
+        instructions: instructionsFor(settings, m, locale),
+      })),
     };
   }
 
@@ -170,7 +181,7 @@ export class OrdersService {
     return `${config.publicWebUrl}${admin ? '/admin/orders/' : '/dashboard/orders/'}${id}`;
   }
 
-  private emailCustomer(order: CardOrder & { user: { email: string; locale: 'en' | 'ar' } }) {
+  private emailCustomer(order: CardOrder & { user: { email: string; locale: 'en' | 'ar' } }, settings: OrderSettings) {
     const locale = order.user.locale;
     this.mail.sendInBackground({
       to: order.user.email,
@@ -182,20 +193,21 @@ export class OrdersService {
         quantity: order.quantity,
         total: formatMoney(locale, order.total, order.currency),
         orderUrl: this.orderUrl(order.id),
-        paymentInstructions: order.status === 'PENDING' ? paymentInstructions(order, locale) : null,
+        paymentInstructions: order.status === 'PENDING' ? paymentText(settings, order, locale) : null,
         tracking: order.status === 'SHIPPED' ? [order.carrier, order.trackingRef].filter(Boolean).join(' ') || null : null,
       }),
     });
   }
 
   async create(user: AuthUser, dto: CreateOrderDto, ip?: string) {
-    if (!paymentMethods().some((m) => m.method === dto.paymentMethod)) {
+    const settings = await this.settings.get();
+    if (!settings.paymentMethods[dto.paymentMethod as keyof OrderSettings['paymentMethods']]?.enabled) {
       throw new BadRequestException('This payment method is not available');
     }
     if (dto.organizationId) await this.access.requireMember(user, dto.organizationId, 'ADMIN');
     const phone = normalizePhone(dto.shipPhone);
     if (!phone) throw new BadRequestException('Enter a valid phone number');
-    const price = priceFor(dto.cardType, dto.quantity);
+    const price = quote(settings, dto.cardType, dto.quantity);
 
     let order: CardOrder | null = null;
     for (let attempt = 0; attempt < 3 && !order; attempt++) {
@@ -232,7 +244,7 @@ export class OrdersService {
       meta: { number: order.number, quantity: order.quantity, total: order.total },
       ip,
     });
-    this.emailCustomer(full);
+    this.emailCustomer(full, settings);
     await this.notifications.alertAdmins({
       type: 'order.new',
       subject: `New order ${order.number}: ${order.quantity} × ${order.cardType}`,
@@ -245,20 +257,20 @@ export class OrdersService {
       cta: 'Open order',
       idempotencyKey: `order-new-${order.id}`,
     });
-    return this.presentCustomer(full, full.user.locale);
+    return this.presentCustomer(full, settings, await this.localeOf(user.id));
   }
 
   /** Customer view: no internal notes. */
-  private presentCustomer(o: CardOrder & { _count?: { cards: number } }, locale: 'en' | 'ar' = 'en') {
-    const { adminNote: _note, ...rest } = this.present(o, locale);
+  private presentCustomer(o: CardOrder & { _count?: { cards: number } }, settings: OrderSettings, locale: 'en' | 'ar' = 'en') {
+    const { adminNote: _note, ...rest } = this.present(o, settings, locale);
     return rest;
   }
 
-  private present(o: CardOrder & { _count?: { cards: number } }, locale: 'en' | 'ar' = 'en') {
+  private present(o: CardOrder & { _count?: { cards: number } }, settings: OrderSettings, locale: 'en' | 'ar' = 'en') {
     return {
       ...o,
       allocatedCards: o._count?.cards ?? 0,
-      paymentInstructions: o.paymentStatus === 'UNPAID' && o.status !== 'CANCELLED' ? paymentInstructions(o, locale) : null,
+      paymentInstructions: o.paymentStatus === 'UNPAID' && o.status !== 'CANCELLED' ? paymentText(settings, o, locale) : null,
     };
   }
 
@@ -278,13 +290,15 @@ export class OrdersService {
       take: 100,
       include: ORDER_INCLUDE,
     });
-    return items.map((o) => this.presentCustomer(o, o.user?.locale ?? 'en'));
+    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id)]);
+    return items.map((o) => this.presentCustomer(o, settings, locale));
   }
 
   async getMine(user: AuthUser, id: string) {
     const o = await this.prisma.cardOrder.findFirst({ where: { AND: [{ id }, await this.visibleWhere(user)] }, include: ORDER_INCLUDE });
     if (!o) throw new NotFoundException();
-    return this.presentCustomer(o, o.user?.locale ?? 'en');
+    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id)]);
+    return this.presentCustomer(o, settings, locale);
   }
 
   async cancelMine(user: AuthUser, id: string, ip?: string) {
@@ -309,13 +323,14 @@ export class OrdersService {
       ];
     }
     const { skip, take, page, pageSize } = paginate(q);
+    const settings = await this.settings.get();
     const [items, total, byStatus] = await Promise.all([
       this.prisma.cardOrder.findMany({ where, skip, take, orderBy: { createdAt: 'desc' }, include: ORDER_INCLUDE }),
       this.prisma.cardOrder.count({ where }),
       this.prisma.cardOrder.groupBy({ by: ['status'], _count: { _all: true } }),
     ]);
     return {
-      items: items.map((o) => this.present(o)),
+      items: items.map((o) => this.present(o, settings)),
       total,
       page,
       pageSize,
@@ -334,7 +349,7 @@ export class OrdersService {
     if (!o) throw new NotFoundException();
     const available = await this.prisma.card.count({ where: this.inventoryWhere(o) });
     return {
-      ...this.present(o),
+      ...this.present(o, await this.settings.get()),
       cards: o.cards.map(({ token, ...c }) => ({ ...c, ...cardUrls(token) })),
       inventoryAvailable: available,
       allowedTransitions: TRANSITIONS[o.status],
@@ -481,7 +496,8 @@ export class OrdersService {
       }
       return u;
     });
-    if (statusChanged) this.emailCustomer(updated);
+    const settings = await this.settings.get();
+    if (statusChanged) this.emailCustomer(updated, settings);
     if (statusChanged && !isAdmin && dto.status === 'CANCELLED') {
       await this.notifications.alertAdmins({
         type: 'order.cancelled',
@@ -491,7 +507,7 @@ export class OrdersService {
         cta: 'Open order',
       });
     }
-    const view = isAdmin ? this.present(updated, updated.user?.locale ?? 'en') : this.presentCustomer(updated, updated.user?.locale ?? 'en');
+    const view = isAdmin ? this.present(updated, settings) : this.presentCustomer(updated, settings, await this.localeOf(actor.id));
     return view;
   }
 
@@ -509,8 +525,8 @@ export class OrdersController {
   constructor(private readonly svc: OrdersService) {}
 
   @Get('orders/catalog')
-  catalog() {
-    return this.svc.catalog();
+  catalog(@CurrentUser() user: AuthUser) {
+    return this.svc.catalog(user);
   }
 
   @Get('orders')
@@ -577,6 +593,23 @@ export class OrdersController {
   }
 }
 
-@Module({ imports: [CardsModule], controllers: [OrdersController], providers: [OrdersService] })
+@PlatformAdmin()
+@Controller('admin/settings/orders')
+export class OrderSettingsController {
+  constructor(private readonly settings: OrderSettingsService) {}
+
+  @Get()
+  get() {
+    return this.settings.get();
+  }
+
+  /** Full replace; the body is validated by validateOrderSettings (all problems returned at once). */
+  @Put()
+  update(@CurrentUser() user: AuthUser, @Body() body: unknown, @Req() req: AppRequest) {
+    return this.settings.update(user, body, clientIp(req));
+  }
+}
+
+@Module({ imports: [CardsModule], controllers: [OrdersController, OrderSettingsController], providers: [OrdersService, OrderSettingsService] })
 export class OrdersModule {}
 

@@ -240,6 +240,32 @@ const mine = await call('GET', '/orders', { token: demo });
 check('my orders lists both', mine.body.filter((o) => [order.body.id, order2.body.id].includes(o.id)).length === 2);
 check('customer order view hides the admin note', !('adminNote' in order.body) && !('adminNote' in (await call('GET', `/orders/${order.body.id}`, { token: demo })).body));
 
+
+console.log('Order settings (admin)');
+const original = await call('GET', '/admin/settings/orders', { token: admin });
+check('admin reads order settings', original.status === 200 && original.body.cardTypes?.PVC_STANDARD?.unitPrice > 0, original.body);
+check('non-admin cannot read settings', (await call('GET', '/admin/settings/orders', { token: demo })).status === 403);
+const badSettings = await call('PUT', '/admin/settings/orders', {
+  token: admin,
+  body: { ...original.body, paymentMethods: { ...original.body.paymentMethods, INSTAPAY: { enabled: true, instructionsEn: '', instructionsAr: '' } } },
+});
+check('enabling InstaPay without details is rejected', badSettings.status === 400 && JSON.stringify(badSettings.body.message).includes('InstaPay'), badSettings.body);
+const changed = {
+  ...original.body,
+  cardTypes: { PVC_STANDARD: { enabled: true, unitPrice: 41000 }, METAL: { enabled: false, unitPrice: original.body.cardTypes.METAL.unitPrice } },
+  freeShippingFromQty: 3,
+  paymentMethods: { ...original.body.paymentMethods, INSTAPAY: { enabled: true, instructionsEn: 'Send to test@instapay', instructionsAr: '' } },
+};
+check('admin saves new prices and methods', (await call('PUT', '/admin/settings/orders', { token: admin, body: changed })).status === 200);
+const cat2 = await call('GET', '/orders/catalog', { token: demo });
+check('catalog reflects the new settings', cat2.body.cardTypes.length === 1 && cat2.body.cardTypes[0].unitPrice === 41000 && cat2.body.paymentMethods.some((m) => m.method === 'INSTAPAY' && m.instructions === 'Send to test@instapay'), cat2.body);
+check('disabled card type cannot be ordered', (await call('POST', '/orders', { token: demo, body: { ...orderBody, cardType: 'METAL' }, headers: { 'x-forwarded-for': '10.20.0.1' } })).status === 400);
+const freeShip = await call('POST', '/orders', { token: demo, body: { ...orderBody, quantity: 3, paymentMethod: 'INSTAPAY' }, headers: { 'x-forwarded-for': '10.20.0.1' } });
+check('new order uses new price, free shipping and InstaPay instructions', freeShip.status === 201 && freeShip.body.unitPrice === 41000 && freeShip.body.shipping === 0 && freeShip.body.paymentInstructions?.includes('test@instapay'), freeShip.body);
+check('existing orders keep their original price', (await call('GET', `/orders/${order.body.id}`, { token: demo })).body.unitPrice === order.body.unitPrice);
+await call('POST', `/orders/${freeShip.body.id}/cancel`, { token: demo });
+check('settings restored', (await call('PUT', '/admin/settings/orders', { token: admin, body: original.body })).status === 200);
+
 console.log('Error monitoring');
 const rep = await call('POST', '/public/errors', { body: { source: 'web', message: `Smoke error ${stamp % 7}`, route: '/p/x' } });
 check('web error report accepted', rep.status === 202);

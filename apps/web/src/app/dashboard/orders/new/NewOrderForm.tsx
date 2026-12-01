@@ -42,7 +42,9 @@ export function NewOrderForm({
   const quantity = qtyValid ? parsed : 0;
   const unitPrice = catalog.cardTypes.find((c) => c.type === cardType)?.unitPrice ?? 0;
   const subtotal = unitPrice * quantity;
-  const total = quantity > 0 ? subtotal + catalog.shipping : 0;
+  const freeShip = catalog.freeShippingFromQty !== null && quantity >= catalog.freeShippingFromQty;
+  const shipping = freeShip ? 0 : catalog.shipping;
+  const total = quantity > 0 ? subtotal + shipping : 0;
 
   function step(delta: number) {
     const base = Number.isInteger(parsed) ? parsed : 0;
@@ -236,8 +238,13 @@ export function NewOrderForm({
               </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-muted">{t.orders.shipping}</dt>
-                <dd className="shrink-0 tabular-nums">{money(catalog.shipping)}</dd>
+                <dd className="shrink-0 tabular-nums">{freeShip ? t.orders.freeShipping : money(shipping)}</dd>
               </div>
+              {catalog.freeShippingFromQty !== null && !freeShip && catalog.shipping > 0 && (
+                <p className="text-xs text-muted">
+                  {t.orders.freeShippingFrom.replace("{n}", formatNumber(catalog.freeShippingFromQty, locale))}
+                </p>
+              )}
               <div className="flex justify-between gap-3 border-t border-border pt-2.5 text-base font-semibold">
                 <dt>{t.orders.total}</dt>
                 <dd className="shrink-0 tabular-nums">{money(total)}</dd>
