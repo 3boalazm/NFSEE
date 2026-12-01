@@ -1,7 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { describe, expect, it, vi } from 'vitest';
-import { type CounterStore, MemoryStore, ThrottleGuard, UpstashStore } from './throttle.js';
+import { type CounterStore, MemoryStore, PostgresStore, type RawQueryRunner, ThrottleGuard, UpstashStore } from './throttle.js';
 
 function ctx(ip = '1.1.1.1') {
   const headers: Record<string, string> = {};
@@ -57,6 +57,23 @@ describe('UpstashStore', () => {
   });
 });
 
+describe('PostgresStore', () => {
+  it('upserts the window row and returns its count', async () => {
+    const queryRaw = vi.fn(async (..._args: unknown[]) => [{ count: 4 }]);
+    const s = new PostgresStore({ $queryRaw: queryRaw } as unknown as RawQueryRunner);
+    expect(await s.hit('ip|C.h', 60_000, 125_000)).toEqual({ count: 4, resetAt: 180_000 });
+    const [sql, key, expires] = queryRaw.mock.calls[0] as [TemplateStringsArray, string, Date];
+    expect(sql.join('?')).toMatch(/ON CONFLICT \("key"\) DO UPDATE/);
+    expect(key).toBe('ip|C.h:2');
+    expect(expires.getTime()).toBe(180_000);
+  });
+
+  it('times out so the guard can fall back', async () => {
+    const s = new PostgresStore({ $queryRaw: () => new Promise(() => {}) } as unknown as RawQueryRunner, 20);
+    await expect(s.hit('k', 1000, 0)).rejects.toThrow('timed out');
+  });
+});
+
 describe('ThrottleGuard', () => {
   it('blocks after the limit with Retry-After, per IP', async () => {
     const g = guard(2);
@@ -73,6 +90,15 @@ describe('ThrottleGuard', () => {
     const shared: CounterStore = { hit };
     await expect(guard(5, shared).canActivate(ctx().context)).rejects.toBeInstanceOf(HttpException);
     expect(hit).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the default limit in memory (no shared-store round trip on ordinary routes)', async () => {
+    const hit = vi.fn(async () => ({ count: 1, resetAt: Date.now() + 1000 }));
+    const reflector = { getAllAndOverride: () => undefined } as unknown as Reflector;
+    const g = new ThrottleGuard(reflector);
+    g.useSharedStore({ hit });
+    await expect(g.canActivate(ctx().context)).resolves.toBe(true);
+    expect(hit).not.toHaveBeenCalled();
   });
 
   it('falls back to memory when the shared store fails', async () => {

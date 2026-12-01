@@ -106,7 +106,7 @@ export class JobsService {
   /** Deletes or anonymizes data past its retention period (see docs/ARCHITECTURE.md §3). */
   async retention(now = new Date()) {
     const r = config.retention;
-    const [events, ipHashes, contacts, notifications, privacy, sessions, otps, errors] = await Promise.all([
+    const [events, ipHashes, contacts, notifications, privacy, sessions, otps, errors, rateLimits] = await Promise.all([
       this.prisma.analyticsEvent.deleteMany({ where: { createdAt: { lt: daysAgo(r.analyticsEvents, now) } } }),
       this.prisma.contactExchange.updateMany({
         where: { createdAt: { lt: daysAgo(r.exchangeIpHash, now) }, OR: [{ ipHash: { not: null } }, { userAgent: { not: null } }] },
@@ -120,6 +120,7 @@ export class JobsService {
       this.prisma.session.deleteMany({ where: { expiresAt: { lt: now } } }),
       this.prisma.otpCode.deleteMany({ where: { createdAt: { lt: daysAgo(1, now) } } }),
       this.prisma.errorEvent.deleteMany({ where: { lastSeenAt: { lt: daysAgo(r.errorEvents, now) } } }),
+      this.prisma.rateLimit.deleteMany({ where: { expiresAt: { lt: now } } }),
     ]);
     return {
       analyticsEventsDeleted: events.count,
@@ -130,6 +131,7 @@ export class JobsService {
       expiredSessionsDeleted: sessions.count,
       otpCodesDeleted: otps.count,
       errorEventsDeleted: errors.count,
+      rateLimitWindowsDeleted: rateLimits.count,
     };
   }
 

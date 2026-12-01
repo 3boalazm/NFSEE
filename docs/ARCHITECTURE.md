@@ -9,7 +9,7 @@ _Last updated: 2026-12-01_
 | Layer | Tech | Notes |
 | --- | --- | --- |
 | Public web + dashboards | Next.js 16 App Router, Tailwind 4 | Server components fetch the API with the visitor's cookies; browser calls go through the same-origin `/api/*` rewrite, so the session cookie is `httpOnly` + `SameSite=Lax` with no CORS. |
-| API | NestJS 12 (ESM), class-validator | One module per domain: `auth`, `me`, `profiles`, `cards`, `public`, `contacts`, `analytics`, `organizations`, `orders`, `privacy`, `jobs`, `monitoring`, `admin`, `notifications`, `storage`, plus global `access` (authorization rules) and `audit`. Rate limiting is an in-house guard (`common/throttle.ts`) backed by Upstash Redis when connected. |
+| API | NestJS 12 (ESM), class-validator | One module per domain: `auth`, `me`, `profiles`, `cards`, `public`, `contacts`, `analytics`, `organizations`, `orders`, `privacy`, `jobs`, `monitoring`, `admin`, `notifications`, `storage`, plus global `access` (authorization rules) and `audit`. Rate limiting is an in-house guard (`common/throttle.ts`): routes with an explicit `@Throttle` count in a shared store (Upstash Redis when configured, otherwise the Postgres table `rate_limits`); the coarse default limit counts in memory per instance. |
 | Data | PostgreSQL + Prisma 7 (driver adapter `@prisma/adapter-pg`) | Schema: `apps/api/prisma/schema.prisma`. Local dev uses `prisma dev` (no Docker). |
 | Storage | Vercel Blob in production, local disk in dev (`StorageService`) | Uploads are sniffed by magic bytes (JPG/PNG/WebP, ≤4 MB). |
 | Auth | Email OTP → opaque session token | 6-digit code, HMAC-hashed, 10-min TTL, 5 attempts, 5 requests/hour/email in production (30 in dev), atomic consume. Session token stored as SHA-256; revocable. |
@@ -93,7 +93,7 @@ Done 2026-12-01: follow-up reminders, data retention job, privacy request fulfil
 
 1. ~~Transactional email~~ **Done (Resend):** OTP codes, invites and new-contact notifications, bilingual, `src/mail/`. Remaining: verify the sending domain in Resend and set `RESEND_API_KEY` / `MAIL_FROM` in production. Users can mute new-contact and follow-up emails in Settings.
 2. ~~S3-compatible storage~~ **Done:** Vercel Blob.
-3. ~~Production deploy~~ **Done (2026-12-01):** both apps on Vercel (fra1), Neon Postgres, Vercel Blob. See README → Production. Remaining: custom domain, then update `PUBLIC_WEB_URL` **before encoding any chip**. Shared rate limits: code is ready; connect an Upstash Redis database to `nfsee-api`.
+3. ~~Production deploy~~ **Done (2026-12-01):** both apps on Vercel (fra1), Neon Postgres, Vercel Blob. See README → Production. Remaining: custom domain, then update `PUBLIC_WEB_URL` **before encoding any chip**. Shared rate limits run on Postgres (no extra service needed).
 4. ~~Data retention job; privacy request fulfilment tooling~~ **Done.**
 5. **Hardware batch testing** (NTAG213/215/216) on the device matrix in PRD §10: iPhone generations, Samsung, Pixel, mid-range Android, NFC disabled, weak network, repeated reads.
 6. Performance pass on `/p/{slug}` (LCP < 2.5 s target) and a load test of `/c/{token}`.

@@ -766,3 +766,14 @@ model AuditLog {
   @@index([createdAt])
   @@map("audit_logs")
 }
+
+/// Shared rate-limit counters, one row per client + route + fixed window (used when Upstash
+/// Redis is not configured). Rows past expiresAt are deleted by the daily retention job.
+model RateLimit {
+  key       String   @id
+  count     Int      @default(1)
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("rate_limits")
+}

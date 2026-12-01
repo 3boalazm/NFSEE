@@ -184,7 +184,7 @@ const notifs = await call('GET', '/notifications', { token: demo });
 check('in-app follow-up notification', notifs.body.items.some((n) => n.type === 'contact.follow_up'));
 await call('PATCH', `/contacts/${fu.body.id}`, { token: demo, body: { followUpAt: new Date(Date.now() - 3600_000).toISOString() } });
 check('changing the date re-arms the reminder', (await call('POST', '/admin/jobs/follow-ups/run', { token: admin })).body.contacts >= 1);
-check('retention job reports counts', typeof (await call('POST', '/admin/jobs/retention/run', { token: admin })).body.analyticsEventsDeleted === 'number');
+check('retention job reports counts', typeof (await call('POST', '/admin/jobs/retention/run', { token: admin })).body.analyticsEventsDeleted === 'number' && typeof (await call('POST', '/admin/jobs/retention/run', { token: admin })).body.rateLimitWindowsDeleted === 'number');
 check('non-admin cannot run jobs', (await call('POST', '/admin/jobs/retention/run', { token: demo })).status === 403);
 const prefs = await call('PATCH', '/me', { token: demo, body: { emailFollowUps: false } });
 check('email preferences can be turned off', prefs.body.emailFollowUps === false, prefs.body);
