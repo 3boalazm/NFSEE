@@ -4,6 +4,7 @@ import { followUpDigestEmail, orderStatusEmail, privacyVerifyEmail } from '../ma
 import { fingerprint } from '../monitoring/monitoring.module.js';
 import { canTransition } from '../orders/orders.module.js';
 import { requestLocale, translateErrorBody, translateMessage } from '../common/error-i18n.js';
+import { cleanFileName, isOwnDesignUrl } from '../storage/storage.module.js';
 import { DEFAULT_ORDER_SETTINGS, findMaterial, instructionsFor, mergeOrderSettings, quote, validateOrderSettings } from '../orders/order-settings.js';
 
 describe('time helpers', () => {
@@ -164,5 +165,22 @@ describe('Arabic error messages', () => {
     expect(requestLocale({ headers: {}, cookies: { nfsee_locale: 'ar' } })).toBe('ar');
     expect(requestLocale({ headers: { 'accept-language': 'ar-EG,ar;q=0.9' } })).toBe('ar');
     expect(requestLocale({ headers: { 'accept-language': 'ar-EG' }, cookies: { nfsee_locale: 'en' } })).toBe('en');
+  });
+});
+
+describe('order logo files', () => {
+  it('keeps readable (Arabic) names and strips path and control characters', () => {
+    const latin1 = (v: string) => Buffer.from(v, 'utf8').toString('latin1'); // how multer hands names over
+    expect(cleanFileName(latin1('شعار الشركة.png'), 'png')).toBe('شعار الشركة.png');
+    expect(cleanFileName(latin1('../../etc/passwd'), 'pdf')).toBe('.. .. etc passwd');
+    expect(cleanFileName(undefined, 'pdf')).toBe('logo.pdf');
+  });
+
+  it('only accepts files this platform stored', () => {
+    expect(isOwnDesignUrl('https://abc123.public.blob.vercel-storage.com/designs/0f1e-2a.png')).toBe(true);
+    expect(isOwnDesignUrl('/api/uploads/0f1e-2a.pdf')).toBe(true);
+    expect(isOwnDesignUrl('https://abc123.public.blob.vercel-storage.com/images/0f1e.png')).toBe(false);
+    expect(isOwnDesignUrl('https://evil.example/designs/x.png')).toBe(false);
+    expect(isOwnDesignUrl('javascript:alert(1)')).toBe(false);
   });
 });

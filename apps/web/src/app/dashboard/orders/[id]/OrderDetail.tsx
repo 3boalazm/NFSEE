@@ -8,6 +8,7 @@ import { Badge, Button, cn, ErrorText, ORDER_STATUS_COLOR, PAYMENT_STATUS_COLOR,
 import { formatDate, formatMoney, formatNumber, useI18n } from "@/i18n/client";
 import { api, errorMessage } from "@/lib/api.client";
 import type { Order, OrderStatus } from "@/lib/types";
+import { LogoField, LogoPreview, type OrderLogo } from "../LogoField";
 
 const FLOW: OrderStatus[] = ["PENDING", "CONFIRMED", "IN_PRODUCTION", "SHIPPED", "DELIVERED"];
 
@@ -35,6 +36,17 @@ export function OrderDetail({ initial }: { initial: Order }) {
   }
 
   const tracking = [order.carrier, order.trackingRef].some(Boolean);
+  const logo: OrderLogo | null = order.logoUrl ? { url: order.logoUrl, name: order.logoName ?? "logo", type: order.logoType ?? "" } : null;
+  const logoEditable = order.status === "PENDING" || order.status === "CONFIRMED";
+
+  async function saveLogo(next: OrderLogo | null) {
+    const updated = await api<Order>(`/orders/${order.id}/logo`, {
+      method: "PUT",
+      body: next ? { logoUrl: next.url, logoName: next.name, logoType: next.type } : { logoUrl: null },
+    });
+    setOrder((o) => ({ ...o, ...updated }));
+    router.refresh();
+  }
 
   return (
     <div className="space-y-6">
@@ -118,6 +130,19 @@ export function OrderDetail({ initial }: { initial: Order }) {
               )}
             </dl>
           </Panel>
+
+          {(logo || logoEditable) && order.status !== "CANCELLED" && (
+            <Panel title={t.orders.logo}>
+              {logoEditable ? (
+                <LogoField value={logo} onChange={saveLogo} />
+              ) : (
+                <div className="space-y-2">
+                  {logo ? <LogoPreview logo={logo} /> : <p className="text-sm text-muted">{t.orders.logoNone}</p>}
+                  <p className="text-xs text-muted">{t.orders.logoLocked}</p>
+                </div>
+              )}
+            </Panel>
+          )}
 
           <Panel title={t.orders.delivery}>
             <div className="space-y-1 text-sm">

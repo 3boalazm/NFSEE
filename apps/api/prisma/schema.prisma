@@ -652,6 +652,10 @@ model CardOrder {
   shipCity     String
   shipAddress  String
   customerNote String?
+  // customer's logo / design file for custom print (PNG, JPG, WebP or PDF)
+  logoUrl      String?
+  logoName     String?
+  logoType     String?
   adminNote    String?
   carrier      String?
   trackingRef  String?

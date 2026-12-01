@@ -50,6 +50,11 @@ const EXACT: Record<string, string> = {
   'Use a JPG, PNG or WebP image': 'استخدم صورة JPG أو PNG أو WebP',
   'Image must be 4 MB or smaller': 'حجم الصورة لازم يكون 4 ميجا أو أقل',
   'No file uploaded': 'مفيش ملف اترفع',
+  'File must be 4 MB or smaller': 'حجم الملف لازم يكون 4 ميجا أو أقل',
+  'File too large': 'حجم الملف لازم يكون 4 ميجا أو أقل',
+  'Use a PNG, JPG, WebP or PDF file': 'استخدم ملف PNG أو JPG أو WebP أو PDF',
+  'Upload the logo file again': 'ارفع ملف اللوجو تاني',
+  'The logo can no longer be changed because production has started. Contact support.': 'مينفعش تغيّر اللوجو بعد ما التصنيع بدأ. تواصل مع الدعم.',
 
   // cards
   'Card not found': 'الكارت مش موجود',

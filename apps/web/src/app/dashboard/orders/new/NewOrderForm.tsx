@@ -8,6 +8,7 @@ import { Button, cn, ErrorText, Field, Input, PageHeader, Panel, Select, Textare
 import { formatMoney, formatNumber, useI18n } from "@/i18n/client";
 import { api, errorMessage } from "@/lib/api.client";
 import type { Order, OrderCatalog, PaymentMethod } from "@/lib/types";
+import { LogoField, type OrderLogo } from "../LogoField";
 
 const OPTION =
   "flex cursor-pointer gap-3 rounded-xl border border-border bg-surface p-4 transition-colors hover:bg-black/[0.02] has-[:checked]:border-foreground has-[:checked]:ring-1 has-[:checked]:ring-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand";
@@ -34,6 +35,7 @@ export function NewOrderForm({
   const [shipCity, setShipCity] = useState("");
   const [shipAddress, setShipAddress] = useState("");
   const [customerNote, setCustomerNote] = useState("");
+  const [logo, setLogo] = useState<OrderLogo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,6 +72,7 @@ export function NewOrderForm({
           shipCity: shipCity.trim(),
           shipAddress: shipAddress.trim(),
           ...(customerNote.trim() ? { customerNote: customerNote.trim() } : {}),
+          ...(logo ? { logoUrl: logo.url, logoName: logo.name, logoType: logo.type } : {}),
         },
       });
       router.push(`/dashboard/orders/${order.id}`);
@@ -217,6 +220,9 @@ export function NewOrderForm({
                   autoComplete="street-address"
                   placeholder={t.orders.shipAddressPh}
                 />
+              </Field>
+              <Field label={t.orders.logo} className="sm:col-span-2">
+                <LogoField value={logo} onChange={setLogo} />
               </Field>
               <Field label={t.orders.customerNote} className="sm:col-span-2">
                 <Textarea rows={2} value={customerNote} onChange={(e) => setCustomerNote(e.target.value)} maxLength={500} placeholder={t.orders.customerNotePh} />

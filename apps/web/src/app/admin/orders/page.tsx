@@ -89,6 +89,7 @@ export default async function AdminOrdersPage(props: PageProps<"/admin/orders">)
                 </Td>
                 <Td className="whitespace-nowrap">
                   {materialOf(o)} <span className="text-muted">× {nf.format(o.quantity)}</span>
+                  {o.logoUrl && <span className="ms-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-600/20">Logo</span>}
                 </Td>
                 <Td className="whitespace-nowrap text-right tabular-nums">{fmtMoney(o.total, o.currency)}</Td>
                 <Td>

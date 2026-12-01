@@ -308,6 +308,38 @@ const retired = await call('GET', `/admin/cards?batchId=${ob.body.batch.id}&stat
 check('cancelling the order retires its custom cards instead of restocking them', retired.body.total === 3, retired.body);
 check('a retired custom card cannot be activated', (await call('POST', '/cards/claim', { token: sara, body: { code: ob.body.cards[0].activationCode } })).status === 400);
 
+
+console.log('Logo with the order');
+async function uploadDesignFile(bytes, filename, type, token) {
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type }), filename);
+  const res = await fetch(API + '/uploads/design', { method: 'POST', body: form, headers: { authorization: `Bearer ${token}`, cookie: 'nfsee_locale=ar' } });
+  return { status: res.status, body: await res.json() };
+}
+const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const png = await uploadDesignFile(PNG_1PX, 'شعار الشركة.png', 'image/png', demo);
+check('customer uploads a PNG logo (Arabic file name kept)', png.status === 201 && png.body.type === 'image/png' && png.body.name === 'شعار الشركة.png' && !!png.body.url, png.body);
+const pdf = await uploadDesignFile(Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'), 'logo.pdf', 'application/pdf', demo);
+check('PDF logos are accepted', pdf.status === 201 && pdf.body.type === 'application/pdf', pdf.body);
+const svg = await uploadDesignFile(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), 'x.svg', 'image/svg+xml', demo);
+check('SVG and other files are refused, in Arabic', svg.status === 400 && /[؀-ۿ]/.test(svg.body.message), svg.body);
+check('foreign logo URLs are refused', (await call('POST', '/orders', { token: demo, body: { ...orderBody, logoUrl: 'https://evil.example/x.png' }, headers: { 'x-forwarded-for': '10.26.0.1' } })).status === 400);
+const withLogo = await call('POST', '/orders', {
+  token: demo,
+  body: { ...orderBody, logoUrl: png.body.url, logoName: png.body.name, logoType: png.body.type },
+  headers: { 'x-forwarded-for': '10.26.0.2' },
+});
+check('order is placed with the logo', withLogo.status === 201 && withLogo.body.logoUrl === png.body.url && withLogo.body.logoName === 'شعار الشركة.png', withLogo.body);
+check('admin sees the logo on the order', (await call('GET', `/admin/orders/${withLogo.body.id}`, { token: admin })).body.logoUrl === png.body.url);
+const swapped = await call('PUT', `/orders/${withLogo.body.id}/logo`, { token: demo, body: { logoUrl: pdf.body.url, logoName: 'logo.pdf', logoType: 'application/pdf' } });
+check('customer replaces the logo before production', swapped.status === 200 && swapped.body.logoType === 'application/pdf', swapped.body);
+check('other users cannot change it', (await call('PUT', `/orders/${withLogo.body.id}/logo`, { token: sara, body: { logoUrl: null } })).status === 404);
+await call('PATCH', `/admin/orders/${withLogo.body.id}`, { token: admin, body: { status: 'CONFIRMED' } });
+await call('PATCH', `/admin/orders/${withLogo.body.id}`, { token: admin, body: { status: 'IN_PRODUCTION' } });
+const locked = await call('PUT', `/orders/${withLogo.body.id}/logo`, { token: demo, body: { logoUrl: null }, headers: { cookie: 'nfsee_locale=ar' } });
+check('logo is locked once production starts', locked.status === 400 && /[؀-ۿ]/.test(locked.body.message), locked.body);
+await call('PATCH', `/admin/orders/${withLogo.body.id}`, { token: admin, body: { status: 'CANCELLED' } });
+
 console.log('Arabic error messages');
 const arCookie = { cookie: 'nfsee_locale=ar' };
 const badCodeAr = await call('POST', '/auth/verify-otp', { body: { email: 'demo@nfsee.test', code: '000000' }, headers: arCookie });

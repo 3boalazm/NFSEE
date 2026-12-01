@@ -40,6 +40,13 @@ export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : "Something went wrong";
 }
 
+/** Logo / design file for a card order (PNG, JPG, WebP or PDF up to 4 MB). */
+export async function uploadDesign(file: File): Promise<{ url: string; name: string; type: string; size: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  return api("/uploads/design", { method: "POST", body: form });
+}
+
 export async function uploadImage(file: File): Promise<string> {
   const form = new FormData();
   form.append("file", file);

@@ -33,6 +33,9 @@ export interface AdminOrder {
   shipCity: string;
   shipAddress: string;
   customerNote: string | null;
+  logoUrl: string | null;
+  logoName: string | null;
+  logoType: string | null;
   adminNote: string | null;
   carrier: string | null;
   trackingRef: string | null;

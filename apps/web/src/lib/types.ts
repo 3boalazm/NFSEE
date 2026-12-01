@@ -208,6 +208,9 @@ export interface Order {
   materialId: string | null;
   materialName: { en: string; ar: string } | null;
   materialImageUrl: string | null;
+  logoUrl: string | null;
+  logoName: string | null;
+  logoType: string | null;
   quantity: number;
   unitPrice: number;
   shipping: number;

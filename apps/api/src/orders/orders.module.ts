@@ -41,6 +41,7 @@ import { paginate, PageQuery } from '../common/pagination.js';
 import { Throttle } from '../common/throttle.js';
 import { config } from '../config.js';
 import { CardsModule, cardUrls } from '../cards/cards.module.js';
+import { isOwnDesignUrl } from '../storage/storage.module.js';
 import {
   instructionsFor,
   findMaterial,
@@ -63,6 +64,15 @@ import { formatMoney, orderStatusEmail } from '../mail/templates-ops.js';
 import { NotificationsService } from '../notifications/notifications.module.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
+
+const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'] as const;
+
+/** Only files this platform stored can be attached (no hotlinking arbitrary URLs). */
+function logoFields(dto: { logoUrl?: string | null; logoName?: string; logoType?: string }) {
+  if (!dto.logoUrl) return { logoUrl: null, logoName: null, logoType: null };
+  if (!isOwnDesignUrl(dto.logoUrl)) throw new BadRequestException('Upload the logo file again');
+  return { logoUrl: dto.logoUrl, logoName: dto.logoName?.trim() || 'logo', logoType: dto.logoType ?? null };
+}
 
 class CreateOrderDto {
   /** Material id from GET /orders/catalog. */
@@ -98,6 +108,28 @@ class CreateOrderDto {
 
   @IsOptional() @IsString() @MaxLength(500)
   customerNote?: string;
+
+  /** Logo / design file uploaded with POST /uploads/design. */
+  @IsOptional() @IsString() @MaxLength(500)
+  logoUrl?: string;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  logoName?: string;
+
+  @IsOptional() @IsIn(LOGO_TYPES)
+  logoType?: (typeof LOGO_TYPES)[number];
+}
+
+class OrderLogoDto {
+  /** null removes the logo */
+  @IsOptional() @IsString() @MaxLength(500)
+  logoUrl?: string | null;
+
+  @IsOptional() @IsString() @MaxLength(120)
+  logoName?: string;
+
+  @IsOptional() @IsIn(LOGO_TYPES)
+  logoType?: (typeof LOGO_TYPES)[number];
 }
 
 class AdminOrdersQuery extends PageQuery {
@@ -254,6 +286,7 @@ export class OrdersService {
             shipCity: dto.shipCity.trim(),
             shipAddress: dto.shipAddress.trim(),
             customerNote: dto.customerNote?.trim() || null,
+            ...logoFields(dto),
           },
         });
       } catch (e) {
@@ -280,6 +313,7 @@ export class OrdersService {
         `Customer: ${full.user.name ?? full.user.email}${full.organization ? ` (${full.organization.name})` : ''}`,
         `Total: ${formatMoney('en', order.total, order.currency)} · ${order.paymentMethod}`,
         `Ship to: ${order.shipCity}`,
+        order.logoUrl ? `Logo attached: ${order.logoName}` : 'No logo attached',
       ],
       link: `/admin/orders/${order.id}`,
       cta: 'Open order',
@@ -327,6 +361,35 @@ export class OrdersService {
     if (!o) throw new NotFoundException();
     const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id, viewer)]);
     return this.presentCustomer(o, settings, locale);
+  }
+
+  /** Customer adds, replaces or removes the logo until production starts. */
+  async setLogo(user: AuthUser, id: string, dto: OrderLogoDto, ip?: string, viewer?: 'en' | 'ar') {
+    const o = await this.getMine(user, id, viewer);
+    if (o.status !== 'PENDING' && o.status !== 'CONFIRMED') {
+      throw new BadRequestException('The logo can no longer be changed because production has started. Contact support.');
+    }
+    const fields = logoFields(dto);
+    await this.prisma.cardOrder.update({ where: { id: o.id }, data: fields });
+    await this.audit.log({
+      actorUserId: user.id,
+      organizationId: o.organizationId,
+      action: fields.logoUrl ? 'order.logo.set' : 'order.logo.remove',
+      entityType: 'card_order',
+      entityId: o.id,
+      meta: { name: fields.logoName },
+      ip,
+    });
+    if (o.status === 'CONFIRMED') {
+      await this.notifications.alertAdmins({
+        type: 'order.logo',
+        subject: `Order ${o.number}: logo ${fields.logoUrl ? 'updated' : 'removed'} by the customer`,
+        lines: [fields.logoName ? `File: ${fields.logoName}` : 'No logo now'],
+        link: `/admin/orders/${o.id}`,
+        cta: 'Open order',
+      });
+    }
+    return this.getMine(user, id, viewer);
   }
 
   async cancelMine(user: AuthUser, id: string, ip?: string, viewer?: 'en' | 'ar') {
@@ -579,6 +642,12 @@ export class OrdersController {
   @Get('orders/:id')
   getMine(@CurrentUser() user: AuthUser, @Param('id') id: string, @Req() req: AppRequest) {
     return this.svc.getMine(user, id, uiLocale(req));
+  }
+
+  @Put('orders/:id/logo')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  setLogo(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: OrderLogoDto, @Req() req: AppRequest) {
+    return this.svc.setLogo(user, id, dto, clientIp(req), uiLocale(req));
   }
 
   @Post('orders/:id/cancel')

@@ -1,4 +1,4 @@
-import { ArrowLeft, Phone } from "lucide-react";
+import { ArrowLeft, Download, FileText, Phone } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, PageHeader, Panel } from "@/components/ui";
@@ -98,6 +98,45 @@ export default async function AdminOrderPage(props: PageProps<"/admin/orders/[id
         </div>
 
         <div className="min-w-0 space-y-6">
+          <Panel
+            title="Logo / design"
+            action={
+              o.logoUrl ? (
+                <a
+                  href={o.logoUrl}
+                  download={o.logoName ?? undefined}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-black/[0.03]"
+                >
+                  <Download className="size-4" /> Download
+                </a>
+              ) : undefined
+            }
+          >
+            {o.logoUrl ? (
+              <a href={o.logoUrl} target="_blank" rel="noreferrer" className="block space-y-2">
+                {o.logoType === "application/pdf" || o.logoUrl.toLowerCase().endsWith(".pdf") ? (
+                  <span className="flex h-28 items-center justify-center rounded-lg bg-red-50 text-red-700">
+                    <FileText className="size-8" />
+                  </span>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element -- uploads come from Blob or local disk; no fixed host for next/image
+                  <img
+                    src={o.logoUrl}
+                    alt="Customer logo"
+                    className="h-40 w-full rounded-lg border border-border bg-[conic-gradient(#eee_25%,#fff_0_50%,#eee_0_75%,#fff_0)] bg-[length:16px_16px] object-contain"
+                  />
+                )}
+                <span className="block truncate text-sm font-medium" dir="auto">
+                  {o.logoName}
+                </span>
+              </a>
+            ) : (
+              <p className="text-sm text-muted">No logo attached. The customer can add one until production starts.</p>
+            )}
+          </Panel>
+
           <Panel title="Customer & shipping">
             <div className="space-y-4 text-sm">
               <div>
