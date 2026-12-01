@@ -1,0 +1,80 @@
+# NFSEE — Hybrid NFC Identity & Networking Platform (MVP v1.0)
+
+**Tap → Connect → Capture → Follow up.**
+Physical NFC card + dynamic digital identity + two-way contact exchange + CRM-lite dashboard, for individuals and organizations.
+
+```
+apps/
+  api/   NestJS 12 (ESM) + Prisma 7 + PostgreSQL — modular monolith
+  web/   Next.js 16 (App Router) + Tailwind 4 — public profiles, user/business dashboards, platform admin
+docs/
+  ARCHITECTURE.md   decisions, data model, security & analytics definitions, checklist status
+```
+
+## Run locally
+
+Requirements: Node 22+ (tested on Node 26), npm 11. No Docker needed: `prisma dev` runs a local Postgres.
+
+```bash
+npm install
+
+# 1) database (keeps running in the background)
+cd apps/api
+npx prisma dev --name nfsee --detach
+npx prisma migrate dev        # applies migrations
+npm run db:seed               # demo accounts, cards, contacts, analytics
+
+# 2) API on :4000
+npm run start:dev
+
+# 3) web on :3000 (new terminal, repo root)
+npm run dev:web
+```
+
+Open http://localhost:3000.
+
+### Demo accounts (dev seed)
+
+Sign-in is passwordless email OTP. In development the 6-digit code is printed in the API console **and shown on the login page**.
+
+| Email | Role |
+| --- | --- |
+| `demo@nfsee.test` | Individual user (published profile `/p/mustafa`, active card, contacts) + admin of **Acme Group** |
+| `sara@acme.test` | Member of Acme Group (Arabic profile `/p/sara-acme`) |
+| `admin@nfsee.test` | Platform admin (`/admin`: inventory, cards, users, audit) |
+
+Unclaimed cards and their one-time activation codes are written to `apps/api/prisma/seed-cards.csv` (git-ignored).
+Try: sign in as demo → **My Cards → Activate a card** with a code from that file → open the card's NFC link.
+
+### Tests
+
+```bash
+cd apps/api
+node test/smoke.mjs   # 43 end-to-end acceptance checks against the running API
+```
+
+The smoke test consumes seed activation codes; reset with `npx prisma migrate reset --force && npm run db:seed`.
+
+## Key URLs
+
+| URL | What |
+| --- | --- |
+| `/c/{token}` | **NFC payload** written to the chip (NDEF URI). `/c/{token}?s=qr` is printed as the QR. Resolves the card, records the open, redirects to the profile. Suspended/retired cards never redirect. |
+| `/p/{slug}` | Public profile — no account or app needed. Save contact (vCard), exchange contact, CTAs, share. |
+| `/dashboard` | User dashboard (identity editor, cards, contacts, analytics, settings) |
+| `/dashboard/org/{id}` | Business dashboard (team, cards, branding, team contacts & analytics) |
+| `/admin` | Platform admin (inventory batches, card registry, users, orgs, audit logs, privacy requests) |
+
+## Environment
+
+`apps/api/.env` (see `.env.example`): `DATABASE_URL`, `SHADOW_DATABASE_URL`, `PORT`, `PUBLIC_WEB_URL` (base for NFC/QR URLs — must be the production HTTPS domain before encoding real chips), `APP_SECRET`, `OTP_DEV_LOG`, `RESEND_API_KEY`, `MAIL_FROM`.
+
+### Email (Resend)
+
+Sign-in codes, team invites and new-contact notifications are sent through [Resend](https://resend.com), in the recipient's language (Arabic/English).
+
+- **Dev:** leave `RESEND_API_KEY` empty and emails are logged to the API console instead (the login page also shows the code).
+- **Quick real test:** set `RESEND_API_KEY` and keep `MAIL_FROM="NFSEE <onboarding@resend.dev>"`. Resend only delivers from that sender to your own Resend account email.
+- **Production:** verify your sending domain in Resend (SPF/DKIM DNS records), then set `MAIL_FROM="NFSEE <no-reply@yourdomain.com>"`. The API refuses to start in production without `RESEND_API_KEY`.
+
+`apps/web/.env.local`: `API_URL` (server-side; browser calls `/api/*` which Next proxies to the API).

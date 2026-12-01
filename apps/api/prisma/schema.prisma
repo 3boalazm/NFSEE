@@ -1,0 +1,626 @@
+// NFSEE — Hybrid NFC Identity & Networking Platform (MVP v1.0)
+// Modular monolith data model. See docs/ARCHITECTURE.md.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────
+// Identity & access
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String?
+  locale          Locale    @default(en)
+  isPlatformAdmin Boolean   @default(false)
+  status          UserStatus @default(ACTIVE)
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions      Session[]
+  memberships   Membership[]
+  profiles      Profile[]
+  ownedCards    Card[]            @relation("CardOwner")
+  contacts      Contact[]         @relation("ContactOwner")
+  activities    ContactActivity[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+  invitesSent   Invite[]          @relation("InviteSender")
+  assignments   CardAssignment[]  @relation("AssignedBy")
+
+  @@map("users")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum Locale {
+  en
+  ar
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model OtpCode {
+  id         String    @id @default(cuid())
+  email      String
+  codeHash   String
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, createdAt])
+  @@map("otp_codes")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Organizations
+// ─────────────────────────────────────────────────────────────
+
+model Organization {
+  id               String           @id @default(cuid())
+  name             String
+  slug             String           @unique
+  logoUrl          String?
+  brandColor       String?          @default("#111827")
+  accentColor      String?
+  contactEmail     String?
+  contactPhone     String?
+  website          String?
+  address          String?
+  defaultLocale    Locale           @default(en)
+  // Who owns contacts captured by members' profiles
+  contactOwnership ContactOwnership @default(PERSONAL)
+  status           OrgStatus        @default(ACTIVE)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  memberships Membership[]
+  invites     Invite[]
+  profiles    Profile[]
+  cards       Card[]
+  contacts    Contact[]
+  auditLogs   AuditLog[]
+
+  @@map("organizations")
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ContactOwnership {
+  PERSONAL // contacts belong to the member who captured them
+  ORGANIZATION // contacts belong to the organization workspace
+}
+
+model Membership {
+  id             String           @id @default(cuid())
+  userId         String
+  organizationId String
+  role           OrgRole          @default(MEMBER)
+  status         MembershipStatus @default(ACTIVE)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@map("memberships")
+}
+
+enum OrgRole {
+  ADMIN
+  MEMBER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  REMOVED
+}
+
+model Invite {
+  id             String    @id @default(cuid())
+  organizationId String
+  email          String
+  role           OrgRole   @default(MEMBER)
+  tokenHash      String    @unique
+  invitedById    String
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("InviteSender", fields: [invitedById], references: [id])
+
+  @@index([organizationId])
+  @@index([email])
+  @@map("invites")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Digital identity
+// ─────────────────────────────────────────────────────────────
+
+model Profile {
+  id             String        @id @default(cuid())
+  userId         String
+  organizationId String?
+  slug           String        @unique
+  status         ProfileStatus @default(DRAFT)
+  isPrimary      Boolean       @default(true)
+
+  displayName String
+  jobTitle    String?
+  company     String?
+  department  String?
+  bio         String?
+  phone       String?
+  email       String?
+  website     String?
+  address     String?
+  mapUrl      String?
+  avatarUrl   String?
+  coverUrl    String?
+
+  locale Locale @default(en)
+  // { preset, primary, background, font, buttonStyle }
+  theme        Json @default("{}")
+  // ordered section keys: ["contact","links","about","media","location"]
+  sectionOrder Json @default("[]")
+  // field keys hidden from the public page: ["phone","address"]
+  hiddenFields Json @default("[]")
+  // whether visitors can send their details back
+  exchangeEnabled Boolean @default(true)
+
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  links        ProfileLink[]
+  assignments  CardAssignment[]
+  activeCards  Card[]            @relation("CardActiveProfile")
+  contacts     Contact[]
+  exchanges    ContactExchange[]
+  events       AnalyticsEvent[]
+  consents     Consent[]
+
+  @@index([userId])
+  @@index([organizationId])
+  @@map("profiles")
+}
+
+enum ProfileStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model ProfileLink {
+  id        String   @id @default(cuid())
+  profileId String
+  kind      LinkKind
+  label     String?
+  url       String
+  position  Int      @default(0)
+  isVisible Boolean  @default(true)
+  // shown as a primary call-to-action button
+  isCta     Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId])
+  @@map("profile_links")
+}
+
+enum LinkKind {
+  WHATSAPP
+  CALL
+  EMAIL
+  WEBSITE
+  BOOKING
+  LINKEDIN
+  INSTAGRAM
+  FACEBOOK
+  X
+  TIKTOK
+  YOUTUBE
+  GITHUB
+  BEHANCE
+  PORTFOLIO
+  VIDEO
+  FILE
+  LOCATION
+  CUSTOM
+}
+
+// ─────────────────────────────────────────────────────────────
+// Hardware registry
+// Built so Secure NFC (NTAG 424 DNA / SUN), DPP and wallet credentials
+// can be added later as new CardType values + verification modules.
+// ─────────────────────────────────────────────────────────────
+
+model CardBatch {
+  id        String   @id @default(cuid())
+  name      String
+  chipType  ChipType @default(NTAG215)
+  cardType  CardType @default(PVC_STANDARD)
+  quantity  Int
+  notes     String?
+  createdAt DateTime @default(now())
+
+  cards Card[]
+
+  @@map("card_batches")
+}
+
+model Card {
+  id     String     @id @default(cuid())
+  // random, URL-safe identifier written into the NDEF URL: https://host/c/{token}
+  token  String     @unique
+  // human-readable serial printed on packaging / used by support
+  serial String     @unique
+  type   CardType   @default(PVC_STANDARD)
+  chip   ChipType   @default(NTAG215)
+  status CardStatus @default(UNASSIGNED)
+  label  String?
+
+  batchId         String?
+  ownerUserId     String?
+  organizationId  String?
+  activeProfileId String?
+  replacedById    String?   @unique
+
+  activatedAt DateTime?
+  suspendedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  batch          CardBatch?       @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  owner          User?            @relation("CardOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  activeProfile  Profile?         @relation("CardActiveProfile", fields: [activeProfileId], references: [id], onDelete: SetNull)
+  replacedBy     Card?            @relation("CardReplacement", fields: [replacedById], references: [id])
+  replaces       Card?            @relation("CardReplacement")
+  activationCode ActivationCode?
+  assignments    CardAssignment[]
+  events         AnalyticsEvent[]
+  exchanges      ContactExchange[]
+
+  @@index([ownerUserId])
+  @@index([organizationId])
+  @@index([status])
+  @@map("cards")
+}
+
+enum CardType {
+  PVC_STANDARD
+  METAL
+  SECURE // reserved: NTAG 424 DNA (Phase 2)
+}
+
+enum ChipType {
+  NTAG213
+  NTAG215
+  NTAG216
+  NTAG424_DNA // reserved (Phase 2)
+}
+
+enum CardStatus {
+  UNASSIGNED // in inventory, not claimed
+  PENDING_ACTIVATION // claimed / assigned to a user, no profile linked yet
+  ACTIVE
+  SUSPENDED
+  RETIRED // replaced or lost — permanently disabled
+}
+
+// Assignment history: every link of a card to a profile
+model CardAssignment {
+  id           String    @id @default(cuid())
+  cardId       String
+  profileId    String
+  assignedById String?
+  assignedAt   DateTime  @default(now())
+  endedAt      DateTime?
+  reason       String?
+
+  card       Card    @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  profile    Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  assignedBy User?   @relation("AssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([cardId])
+  @@index([profileId])
+  @@map("card_assignments")
+}
+
+// One-time activation code shipped in the packaging (never the NFC UID / URL)
+model ActivationCode {
+  id           String    @id @default(cuid())
+  cardId       String    @unique
+  // lookup hash (HMAC) of the normalized code
+  codeHash     String    @unique
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  consumedById String?
+  createdAt    DateTime  @default(now())
+
+  card Card @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@map("activation_codes")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Contacts (CRM Lite) & exchange
+// ─────────────────────────────────────────────────────────────
+
+model Contact {
+  id             String        @id @default(cuid())
+  ownerUserId    String
+  // set when the organization owns the contact (ContactOwnership.ORGANIZATION)
+  organizationId String?
+  // profile through which the contact was captured
+  profileId      String?
+
+  fullName        String
+  email           String?
+  emailNormalized String?
+  phone           String?
+  phoneNormalized String?
+  company         String?
+  position        String?
+  website         String?
+
+  tags       String[]      @default([])
+  status     ContactStatus @default(NEW)
+  source     ContactSource @default(MANUAL)
+  followUpAt DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  owner        User              @relation("ContactOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  organization Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  profile      Profile?          @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  activities   ContactActivity[]
+  exchanges    ContactExchange[]
+
+  @@index([ownerUserId, createdAt])
+  @@index([organizationId])
+  @@index([ownerUserId, emailNormalized])
+  @@index([ownerUserId, phoneNormalized])
+  @@index([followUpAt])
+  @@map("contacts")
+}
+
+enum ContactStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  FOLLOW_UP
+  ARCHIVED
+}
+
+enum ContactSource {
+  NFC_EXCHANGE
+  QR_EXCHANGE
+  LINK_EXCHANGE
+  MANUAL
+  IMPORT
+}
+
+model ContactExchange {
+  id        String        @id @default(cuid())
+  profileId String
+  cardId    String?
+  contactId String?
+  consentId String?       @unique
+  source    TrafficSource
+  // exactly what the visitor submitted (immutable record)
+  payload   Json
+  // true when merged into an existing contact (duplicate detection)
+  merged    Boolean       @default(false)
+  ipHash    String?
+  userAgent String?
+  createdAt DateTime      @default(now())
+
+  profile Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  card    Card?    @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  contact Contact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  consent Consent? @relation(fields: [consentId], references: [id])
+
+  @@index([profileId, createdAt])
+  @@map("contact_exchanges")
+}
+
+model Consent {
+  id            String         @id @default(cuid())
+  profileId     String
+  subjectEmail  String?
+  subjectPhone  String?
+  purpose       ConsentPurpose @default(CONTACT_SHARE)
+  policyVersion String
+  // exact consent text shown to the visitor
+  text          String
+  grantedAt     DateTime       @default(now())
+  withdrawnAt   DateTime?
+
+  profile  Profile          @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  exchange ContactExchange?
+
+  @@index([subjectEmail])
+  @@map("consents")
+}
+
+enum ConsentPurpose {
+  CONTACT_SHARE // share details with the card owner — NOT marketing consent
+  MARKETING // reserved; never implied by CONTACT_SHARE
+}
+
+model ContactActivity {
+  id          String       @id @default(cuid())
+  contactId   String
+  actorUserId String?
+  type        ActivityType
+  body        String?
+  meta        Json?
+  createdAt   DateTime     @default(now())
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([contactId, createdAt])
+  @@map("contact_activities")
+}
+
+enum ActivityType {
+  CREATED
+  EXCHANGE
+  NOTE
+  STATUS_CHANGED
+  TAGS_CHANGED
+  FOLLOW_UP_SET
+  UPDATED
+}
+
+// Data subject requests (deletion / correction) from visitors
+model PrivacyRequest {
+  id         String               @id @default(cuid())
+  type       PrivacyRequestType
+  email      String
+  message    String?
+  status     PrivacyRequestStatus @default(OPEN)
+  resolvedAt DateTime?
+  createdAt  DateTime             @default(now())
+
+  @@map("privacy_requests")
+}
+
+enum PrivacyRequestType {
+  DELETE
+  CORRECT
+}
+
+enum PrivacyRequestStatus {
+  OPEN
+  RESOLVED
+  REJECTED
+}
+
+// ─────────────────────────────────────────────────────────────
+// Analytics (first-party)
+// NFC_OPEN = server saw a request on the NFC URL. It does NOT prove a
+// physical tap (links can be copied). PROFILE_VIEW is a separate event.
+// ─────────────────────────────────────────────────────────────
+
+model AnalyticsEvent {
+  id             String        @id @default(cuid())
+  type           EventType
+  source         TrafficSource
+  profileId      String?
+  cardId         String?
+  organizationId String?
+  // HMAC(visitor cookie id) — rotating, never the raw id
+  visitorHash    String?
+  // e.g. { cta: "WHATSAPP", linkId }
+  meta           Json?
+  createdAt      DateTime      @default(now())
+
+  profile Profile? @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  card    Card?    @relation(fields: [cardId], references: [id], onDelete: SetNull)
+
+  @@index([profileId, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([cardId, createdAt])
+  @@map("analytics_events")
+}
+
+enum EventType {
+  CARD_OPEN
+  PROFILE_VIEW
+  CTA_CLICK
+  CONTACT_SAVE
+  EXCHANGE_STARTED
+  EXCHANGE_COMPLETED
+  PROFILE_SHARE
+}
+
+enum TrafficSource {
+  NFC
+  QR
+  LINK
+  DIRECT
+}
+
+// ─────────────────────────────────────────────────────────────
+// Operations
+// ─────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  actorUserId    String?
+  organizationId String?
+  action         String
+  entityType     String
+  entityId       String?
+  meta           Json?
+  ip             String?
+  createdAt      DateTime @default(now())
+
+  actor        User?         @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

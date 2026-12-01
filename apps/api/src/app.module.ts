@@ -1,0 +1,55 @@
+import { Controller, Get, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AdminModule } from './admin/admin.module.js';
+import { AnalyticsModule } from './analytics/analytics.module.js';
+import { AuthModule } from './auth/auth.module.js';
+import { CardsModule } from './cards/cards.module.js';
+import { AccessModule } from './common/access.js';
+import { AuditModule } from './common/audit.service.js';
+import { AuthGuard, Public } from './common/auth.js';
+import { ContactsModule } from './contacts/contacts.module.js';
+import { MailModule } from './mail/mail.module.js';
+import { MeModule } from './me/me.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
+import { OrganizationsModule } from './organizations/organizations.module.js';
+import { PrismaModule } from './prisma/prisma.service.js';
+import { ProfilesModule } from './profiles/profiles.module.js';
+import { PublicModule } from './public/public.module.js';
+import { StorageModule } from './storage/storage.module.js';
+
+@Controller()
+class HealthController {
+  @Public()
+  @Get('health')
+  health() {
+    return { ok: true, service: 'nfsee-api' };
+  }
+}
+
+@Module({
+  imports: [
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+    PrismaModule,
+    AuditModule,
+    AccessModule,
+    MailModule,
+    NotificationsModule,
+    StorageModule,
+    AuthModule,
+    MeModule,
+    ProfilesModule,
+    CardsModule,
+    ContactsModule,
+    AnalyticsModule,
+    PublicModule,
+    OrganizationsModule,
+    AdminModule,
+  ],
+  controllers: [HealthController],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+  ],
+})
+export class AppModule {}

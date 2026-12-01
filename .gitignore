@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+*.log
+apps/api/src/generated/
+apps/api/uploads/
+coverage/
+apps/api/prisma/seed-cards.csv
