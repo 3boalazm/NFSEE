@@ -3,9 +3,11 @@
 import {
   ArrowLeft,
   Boxes,
+  Bug,
   Building2,
   CreditCard,
   LayoutDashboard,
+  Package,
   ScrollText,
   ShieldAlert,
   Users,
@@ -14,35 +16,75 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/components/ui";
 
-const NAV = [
+export interface AdminNavBadges {
+  /** Orders waiting for confirmation. */
+  orders?: number;
+  /** Unresolved error groups. */
+  errors?: number;
+}
+
+const NAV: {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  exact?: boolean;
+  badge?: { key: keyof AdminNavBadges; className: string; title: string };
+}[] = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true },
+  {
+    href: "/admin/orders",
+    label: "Orders",
+    icon: Package,
+    badge: { key: "orders", className: "bg-amber-100 text-amber-800", title: "Pending orders" },
+  },
   { href: "/admin/inventory", label: "Inventory", icon: Boxes },
   { href: "/admin/cards", label: "Cards", icon: CreditCard },
   { href: "/admin/users", label: "Users", icon: Users },
   { href: "/admin/organizations", label: "Organizations", icon: Building2 },
   { href: "/admin/audit", label: "Audit logs", icon: ScrollText },
   { href: "/admin/privacy", label: "Privacy requests", icon: ShieldAlert },
+  {
+    href: "/admin/errors",
+    label: "Errors",
+    icon: Bug,
+    badge: { key: "errors", className: "bg-red-100 text-red-700", title: "Open errors" },
+  },
 ];
 
-export function AdminNav({ email, children }: { email: string; children: React.ReactNode }) {
+export function AdminNav({ email, badges = {}, children }: { email: string; badges?: AdminNavBadges; children: React.ReactNode }) {
   const pathname = usePathname();
   const active = (href: string, exact?: boolean) => (exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
 
   const links = (mobile: boolean) =>
-    NAV.map((n) => (
+    NAV.map((n) => {
+      const isActive = active(n.href, n.exact);
+      const count = n.badge ? (badges[n.badge.key] ?? 0) : 0;
+      return (
       <Link
         key={n.href}
         href={n.href}
         className={cn(
           "flex items-center gap-2.5 rounded-lg text-sm font-medium transition-colors",
           mobile ? "shrink-0 px-3 py-1.5" : "px-3 py-2",
-          active(n.href, n.exact) ? "bg-foreground text-white" : "text-foreground/80 hover:bg-black/5",
+          isActive ? "bg-foreground text-white" : "text-foreground/80 hover:bg-black/5",
         )}
       >
         <n.icon className="size-4" />
         {n.label}
+        {n.badge && count > 0 && (
+          <span
+            title={`${n.badge.title}: ${count}`}
+            className={cn(
+              "ml-auto min-w-5 rounded-full px-1.5 text-center text-[11px] font-semibold leading-5 tabular-nums",
+              isActive ? "bg-white/20 text-white" : n.badge.className,
+            )}
+          >
+            {count > 99 ? "99+" : count}
+          </span>
+        )}
       </Link>
-    ));
+      );
+    });
 
   return (
     <div className="flex min-h-dvh flex-1">

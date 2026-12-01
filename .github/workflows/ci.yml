@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (lint, unit, e2e smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nfsee
+          POSTGRES_PASSWORD: nfsee
+          POSTGRES_DB: nfsee
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nfsee"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://nfsee:nfsee@localhost:5432/nfsee
+      PUBLIC_WEB_URL: http://localhost:3000
+      PORT: '4000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit -p apps/api/tsconfig.json
+      - name: Lint
+        run: npm run lint -w api
+      - name: Unit tests
+        run: npm test -w api
+      - name: Migrate and seed
+        working-directory: apps/api
+        run: |
+          npx prisma migrate deploy
+          npm run db:seed
+      - name: Build
+        run: npm run build -w api
+      - name: Start API
+        working-directory: apps/api
+        run: |
+          node dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:4000/health && exit 0; sleep 1; done
+          cat api.log; exit 1
+      - name: End-to-end smoke test
+        working-directory: apps/api
+        run: node test/smoke.mjs
+      - name: API log
+        if: failure()
+        run: cat apps/api/api.log
+
+  web:
+    name: Web (lint, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      API_URL: http://localhost:4000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          # postinstall only generates the Prisma client; no database needed
+          DATABASE_URL: postgresql://unused:unused@localhost:5432/unused
+      - name: Typecheck
+        run: npx tsc --noEmit -p apps/web/tsconfig.json
+      - name: Lint
+        run: npm run lint -w web
+      - name: Build
+        run: npm run build -w web

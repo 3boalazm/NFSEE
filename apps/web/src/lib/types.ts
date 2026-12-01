@@ -95,6 +95,8 @@ export interface Me {
   }[];
   profiles: { id: string; slug: string; displayName: string; status: string; organizationId: string | null; avatarUrl: string | null }[];
   unreadNotifications: number;
+  emailNewContacts: boolean;
+  emailFollowUps: boolean;
 }
 
 export interface Card {
@@ -180,4 +182,49 @@ export interface Paged<T> {
   total: number;
   page: number;
   pageSize: number;
+}
+
+export type OrderCardType = "PVC_STANDARD" | "METAL";
+export type OrderStatus = "PENDING" | "CONFIRMED" | "IN_PRODUCTION" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+export type PaymentMethod = "CASH_ON_DELIVERY" | "INSTAPAY" | "BANK_TRANSFER";
+export type PaymentStatus = "UNPAID" | "PAID" | "REFUNDED";
+
+/** Money fields are in the smallest currency unit (piastres for EGP). */
+export interface OrderCatalog {
+  currency: string;
+  shipping: number;
+  maxQuantity: number;
+  cardTypes: { type: OrderCardType; unitPrice: number }[];
+  paymentMethods: { method: PaymentMethod; instructions: string | null }[];
+}
+
+export interface Order {
+  id: string;
+  number: string;
+  cardType: OrderCardType;
+  quantity: number;
+  unitPrice: number;
+  shipping: number;
+  total: number;
+  currency: string;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  shipName: string;
+  shipPhone: string;
+  shipCity: string;
+  shipAddress: string;
+  customerNote: string | null;
+  carrier: string | null;
+  trackingRef: string | null;
+  paidAt: string | null;
+  shippedAt: string | null;
+  deliveredAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  allocatedCards: number;
+  /** Multi-line text; present while the order is unpaid and not cancelled. */
+  paymentInstructions: string | null;
+  organization: { id: string; name: string } | null;
+  user: { email: string; name: string | null };
 }

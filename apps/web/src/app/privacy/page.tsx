@@ -24,7 +24,7 @@ export default async function PrivacyPage() {
           </>
         )}
       </div>
-      <PrivacyRequestForm ar={ar} />
+      <PrivacyRequestForm />
     </main>
   );
 }

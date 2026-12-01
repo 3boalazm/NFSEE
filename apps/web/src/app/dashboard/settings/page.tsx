@@ -12,6 +12,7 @@ export default async function SettingsPage() {
   return (
     <SettingsClient
       me={{ name: me.name, email: me.email, locale: me.locale }}
+      emailPrefs={{ emailNewContacts: me.emailNewContacts, emailFollowUps: me.emailFollowUps }}
       memberships={memberships.map((m) => ({
         id: m.id,
         role: m.role,

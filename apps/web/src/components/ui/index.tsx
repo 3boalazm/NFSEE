@@ -121,7 +121,7 @@ export function Badge({ color = "gray", children }: { color?: keyof typeof BADGE
   );
 }
 
-export { CARD_STATUS_COLOR, CONTACT_STATUS_COLOR } from "./status";
+export { CARD_STATUS_COLOR, CONTACT_STATUS_COLOR, ORDER_STATUS_COLOR, PAYMENT_STATUS_COLOR } from "./status";
 
 export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; wide?: boolean }) {
   useEffect(() => {

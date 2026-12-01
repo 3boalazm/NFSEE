@@ -17,15 +17,18 @@ datasource db {
 // ─────────────────────────────────────────────────────────────
 
 model User {
-  id              String    @id @default(cuid())
-  email           String    @unique
-  name            String?
-  locale          Locale    @default(en)
-  isPlatformAdmin Boolean   @default(false)
-  status          UserStatus @default(ACTIVE)
-  lastLoginAt     DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id               String     @id @default(cuid())
+  email            String     @unique
+  name             String?
+  locale           Locale     @default(en)
+  isPlatformAdmin  Boolean    @default(false)
+  status           UserStatus @default(ACTIVE)
+  lastLoginAt      DateTime?
+  // email preferences (in-app notifications are always on)
+  emailNewContacts Boolean    @default(true)
+  emailFollowUps   Boolean    @default(true)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
 
   sessions      Session[]
   memberships   Membership[]
@@ -37,6 +40,7 @@ model User {
   auditLogs     AuditLog[]
   invitesSent   Invite[]          @relation("InviteSender")
   assignments   CardAssignment[]  @relation("AssignedBy")
+  orders        CardOrder[]
 
   @@map("users")
 }
@@ -107,6 +111,7 @@ model Organization {
   cards       Card[]
   contacts    Contact[]
   auditLogs   AuditLog[]
+  orders      CardOrder[]
 
   @@map("organizations")
 }
@@ -193,13 +198,13 @@ model Profile {
   avatarUrl   String?
   coverUrl    String?
 
-  locale Locale @default(en)
+  locale          Locale  @default(en)
   // { preset, primary, background, font, buttonStyle }
-  theme        Json @default("{}")
+  theme           Json    @default("{}")
   // ordered section keys: ["contact","links","about","media","location"]
-  sectionOrder Json @default("[]")
+  sectionOrder    Json    @default("[]")
   // field keys hidden from the public page: ["phone","address"]
-  hiddenFields Json @default("[]")
+  hiddenFields    Json    @default("[]")
   // whether visitors can send their details back
   exchangeEnabled Boolean @default(true)
 
@@ -302,19 +307,22 @@ model Card {
   ownerUserId     String?
   organizationId  String?
   activeProfileId String?
-  replacedById    String?   @unique
+  replacedById    String? @unique
+  // set when the card was allocated to a customer order
+  orderId         String?
 
   activatedAt DateTime?
   suspendedAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  batch          CardBatch?       @relation(fields: [batchId], references: [id], onDelete: SetNull)
-  owner          User?            @relation("CardOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
-  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: SetNull)
-  activeProfile  Profile?         @relation("CardActiveProfile", fields: [activeProfileId], references: [id], onDelete: SetNull)
-  replacedBy     Card?            @relation("CardReplacement", fields: [replacedById], references: [id])
-  replaces       Card?            @relation("CardReplacement")
+  batch          CardBatch?        @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  owner          User?             @relation("CardOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  organization   Organization?     @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  activeProfile  Profile?          @relation("CardActiveProfile", fields: [activeProfileId], references: [id], onDelete: SetNull)
+  replacedBy     Card?             @relation("CardReplacement", fields: [replacedById], references: [id])
+  replaces       Card?             @relation("CardReplacement")
+  order          CardOrder?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
   activationCode ActivationCode?
   assignments    CardAssignment[]
   events         AnalyticsEvent[]
@@ -323,6 +331,7 @@ model Card {
   @@index([ownerUserId])
   @@index([organizationId])
   @@index([status])
+  @@index([orderId])
   @@map("cards")
 }
 
@@ -387,7 +396,7 @@ model ActivationCode {
 // ─────────────────────────────────────────────────────────────
 
 model Contact {
-  id             String        @id @default(cuid())
+  id             String  @id @default(cuid())
   ownerUserId    String
   // set when the organization owns the contact (ContactOwnership.ORGANIZATION)
   organizationId String?
@@ -403,10 +412,12 @@ model Contact {
   position        String?
   website         String?
 
-  tags       String[]      @default([])
-  status     ContactStatus @default(NEW)
-  source     ContactSource @default(MANUAL)
-  followUpAt DateTime?
+  tags               String[]      @default([])
+  status             ContactStatus @default(NEW)
+  source             ContactSource @default(MANUAL)
+  followUpAt         DateTime?
+  // set when the reminder for the current followUpAt was sent; cleared when followUpAt changes
+  followUpRemindedAt DateTime?
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -518,14 +529,23 @@ enum ActivityType {
 
 // Data subject requests (deletion / correction) from visitors
 model PrivacyRequest {
-  id         String               @id @default(cuid())
-  type       PrivacyRequestType
-  email      String
-  message    String?
-  status     PrivacyRequestStatus @default(OPEN)
-  resolvedAt DateTime?
-  createdAt  DateTime             @default(now())
+  id              String               @id @default(cuid())
+  type            PrivacyRequestType
+  email           String
+  // optional: phone the visitor shared, so phone-only records can be found too
+  phone           String?
+  message         String?
+  status          PrivacyRequestStatus @default(OPEN)
+  // the requester proved they own the email (link sent to it)
+  verifiedAt      DateTime?
+  verifyTokenHash String?              @unique
+  // what fulfilment did: { contacts, exchanges, consents } counts, admin note
+  resolution      Json?
+  resolvedById    String?
+  resolvedAt      DateTime?
+  createdAt       DateTime             @default(now())
 
+  @@index([status, createdAt])
   @@map("privacy_requests")
 }
 
@@ -586,8 +606,100 @@ enum TrafficSource {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Card orders (purchase → production → shipping → delivery)
+// Online payment provider is pluggable later; today payment is
+// cash on delivery / bank transfer / InstaPay confirmed by an admin.
+// ─────────────────────────────────────────────────────────────
+
+model CardOrder {
+  id             String  @id @default(cuid())
+  // human-readable: ORD-000123
+  number         String  @unique
+  userId         String
+  // set when ordered for an organization (cards are allocated to it)
+  organizationId String?
+
+  cardType  CardType @default(PVC_STANDARD)
+  quantity  Int
+  // amounts in the smallest currency unit (piastres for EGP)
+  unitPrice Int
+  shipping  Int
+  total     Int
+  currency  String   @default("EGP")
+
+  status        OrderStatus   @default(PENDING)
+  paymentMethod PaymentMethod
+  paymentStatus PaymentStatus @default(UNPAID)
+  paymentRef    String?
+
+  shipName     String
+  shipPhone    String
+  shipCity     String
+  shipAddress  String
+  customerNote String?
+  adminNote    String?
+  carrier      String?
+  trackingRef  String?
+
+  paidAt      DateTime?
+  shippedAt   DateTime?
+  deliveredAt DateTime?
+  cancelledAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  cards        Card[]
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("card_orders")
+}
+
+enum OrderStatus {
+  PENDING // placed, waiting for confirmation / payment
+  CONFIRMED // accepted; payment confirmed or cash on delivery accepted
+  IN_PRODUCTION // printing + encoding
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+  BANK_TRANSFER
+  INSTAPAY
+  ONLINE // reserved: card payment gateway
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  REFUNDED
+}
+
+// ─────────────────────────────────────────────────────────────
 // Operations
 // ─────────────────────────────────────────────────────────────
+
+// Server errors grouped by fingerprint (built-in error monitoring)
+model ErrorEvent {
+  id          String    @id @default(cuid())
+  fingerprint String    @unique
+  source      String // "api" | "web" | "browser"
+  message     String
+  stack       String?
+  route       String?
+  count       Int       @default(1)
+  lastMeta    Json?
+  firstSeenAt DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  resolvedAt  DateTime?
+
+  @@index([lastSeenAt])
+  @@map("error_events")
+}
 
 model Notification {
   id        String    @id @default(cuid())

@@ -351,6 +351,8 @@ export class ContactsService {
       const next = dto.followUpAt?.toISOString() ?? null;
       if (prev !== next) {
         data.followUpAt = dto.followUpAt;
+        // a new date gets its own reminder
+        data.followUpRemindedAt = null;
         activities.push({ type: 'FOLLOW_UP_SET', actorUserId: user.id, meta: { from: prev, to: next } });
       }
     }

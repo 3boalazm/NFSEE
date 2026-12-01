@@ -28,3 +28,14 @@ export function formatDate(d: string | Date | null | undefined, locale: Locale, 
 export function formatNumber(n: number, locale: Locale) {
   return new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en-US").format(n);
 }
+
+/** Amounts from the API are in the smallest unit (piastres for EGP). */
+export function formatMoney(minor: number, currency: string, locale: Locale) {
+  const whole = minor % 100 === 0;
+  return new Intl.NumberFormat(locale === "ar" ? "ar-EG" : "en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(minor / 100);
+}

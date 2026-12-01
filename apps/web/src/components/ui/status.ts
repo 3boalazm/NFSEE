@@ -16,3 +16,18 @@ export const CONTACT_STATUS_COLOR: Record<string, BadgeColor> = {
   FOLLOW_UP: "amber",
   ARCHIVED: "gray",
 };
+
+export const ORDER_STATUS_COLOR: Record<string, BadgeColor> = {
+  PENDING: "amber",
+  CONFIRMED: "blue",
+  IN_PRODUCTION: "violet",
+  SHIPPED: "blue",
+  DELIVERED: "green",
+  CANCELLED: "gray",
+};
+
+export const PAYMENT_STATUS_COLOR: Record<string, BadgeColor> = {
+  UNPAID: "amber",
+  PAID: "green",
+  REFUNDED: "gray",
+};

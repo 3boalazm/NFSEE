@@ -1,6 +1,7 @@
 "use client";
 
 import { CreditCard, Plus } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { Button, EmptyState, ErrorText, Field, Input, Modal, PageHeader, Select } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
@@ -76,6 +77,13 @@ export function CardsClient({ initialCards, profiles }: { initialCards: Card[]; 
           ))}
         </div>
       )}
+
+      <p className="text-sm text-muted">
+        {t.orders.needMore}{" "}
+        <Link href="/dashboard/orders/new" className="font-medium text-foreground underline underline-offset-2 hover:no-underline">
+          {t.orders.orderCards}
+        </Link>
+      </p>
 
       {retired.length > 0 && (
         <details className="group rounded-xl border border-border bg-surface">

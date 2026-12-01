@@ -41,4 +41,48 @@ export const config = {
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
   // Set automatically when a Vercel Blob store is connected to the project.
   blobToken: process.env.BLOB_READ_WRITE_TOKEN || null,
+
+  // Vercel Cron sends `Authorization: Bearer $CRON_SECRET`. Required in production.
+  cronSecret: process.env.CRON_SECRET || null,
+  // Business day boundaries for follow-up reminders.
+  timeZone: process.env.APP_TIME_ZONE || 'Africa/Cairo',
+
+  // Shared rate-limit store (Upstash Redis REST). Vercel's Upstash integration sets KV_REST_API_*.
+  redisUrl: process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || null,
+  redisToken: process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || null,
+
+  // Data retention (days)
+  retention: {
+    analyticsEvents: intEnv('RETENTION_ANALYTICS_DAYS', 395),
+    exchangeIpHash: intEnv('RETENTION_IP_HASH_DAYS', 90),
+    deletedContacts: intEnv('RETENTION_DELETED_CONTACTS_DAYS', 30),
+    readNotifications: 180,
+    unverifiedPrivacyRequests: 30,
+    errorEvents: 90,
+  },
+  privacyVerifyTtlDays: 7,
+
+  // Card orders. Amounts in piastres (1 EGP = 100). Override with env (whole EGP).
+  orders: {
+    currency: 'EGP',
+    unitPrice: {
+      PVC_STANDARD: intEnv('PRICE_PVC_EGP', 350) * 100,
+      METAL: intEnv('PRICE_METAL_EGP', 1200) * 100,
+    } as Record<string, number>,
+    shipping: intEnv('SHIPPING_EGP', 70) * 100,
+    maxQuantity: 500,
+    // Payment details shown to the customer. A method is offered only when its details are set.
+    instapay: multiline(process.env.PAYMENT_INSTAPAY),
+    bankTransfer: multiline(process.env.PAYMENT_BANK),
+  },
 };
+
+function intEnv(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
+/** Env values can't easily hold line breaks; accept a literal backslash-n as one. */
+function multiline(v: string | undefined): string | null {
+  return v ? v.replace(/\\n/g, '\n').trim() || null : null;
+}

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Badge, PageHeader, Stat } from "@/components/ui";
-import { authedApi } from "@/lib/api.server";
-import { CARD_STATUSES, humanize, nf, STATUS_COLOR } from "./_components/shared";
+import { authedApi, serverApi } from "@/lib/api.server";
+import { JobsCard } from "./_components/JobsCard";
+import { type AdminOrderList, CARD_STATUSES, humanize, nf, OPEN_ORDER_STATUSES, STATUS_COLOR } from "./_components/shared";
 
 // The layout's title template only applies to child segments, not to this page.
 export const metadata = { title: { absolute: "Overview · NFSEE Admin" } };
@@ -25,7 +26,14 @@ const BAR: Record<string, string> = {
 };
 
 export default async function AdminOverviewPage() {
-  const o = await authedApi<AdminOverview>("/admin/overview");
+  const [o, orders, errors] = await Promise.all([
+    authedApi<AdminOverview>("/admin/overview"),
+    // Secondary widgets: show "—" rather than failing the whole page.
+    serverApi<AdminOrderList>("/admin/orders?pageSize=1").catch(() => null),
+    serverApi<{ open: number }>("/admin/errors?state=open").catch(() => null),
+  ]);
+  const pendingOrders = orders?.counts.PENDING ?? 0;
+  const openOrders = orders ? OPEN_ORDER_STATUSES.reduce((a, s) => a + (orders.counts[s] ?? 0), 0) : null;
   const total = o.cards.total;
   const claimed = total - (o.cards.UNASSIGNED ?? 0);
 
@@ -53,6 +61,28 @@ export default async function AdminOverviewPage() {
           />
         </Link>
       </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Link href="/admin/orders?status=PENDING" className="block rounded-xl transition-shadow hover:shadow-sm">
+          <Stat
+            label="Orders to confirm"
+            value={<span className={pendingOrders > 0 ? "text-amber-700" : undefined}>{orders ? nf.format(pendingOrders) : "—"}</span>}
+            sub="Pending →"
+          />
+        </Link>
+        <Link href="/admin/orders" className="block rounded-xl transition-shadow hover:shadow-sm">
+          <Stat label="Open orders" value={openOrders === null ? "—" : nf.format(openOrders)} sub="Not yet delivered or cancelled" />
+        </Link>
+        <Link href="/admin/errors" className="col-span-2 block rounded-xl transition-shadow hover:shadow-sm lg:col-span-2">
+          <Stat
+            label="Open errors"
+            value={<span className={errors && errors.open > 0 ? "text-red-600" : undefined}>{errors ? nf.format(errors.open) : "—"}</span>}
+            sub="Grouped server and browser errors →"
+          />
+        </Link>
+      </div>
+
+      <JobsCard />
 
       <section className="rounded-xl border border-border bg-surface">
         <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">

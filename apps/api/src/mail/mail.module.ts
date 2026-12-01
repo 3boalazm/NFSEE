@@ -1,4 +1,5 @@
 import { Global, Injectable, Logger, Module, ServiceUnavailableException } from '@nestjs/common';
+import { waitUntil } from '@vercel/functions';
 import { config } from '../config.js';
 import type { RenderedMail } from './templates.js';
 
@@ -69,7 +70,21 @@ export class MailService {
 
   /** Fire-and-forget for notifications: failures are logged, never surfaced to the caller. */
   sendInBackground(mail: OutgoingMail): void {
-    this.send(mail).catch((e: Error) => this.logger.warn(`Background ${mail.tag} email not sent: ${e.message}`));
+    runInBackground(
+      this.send(mail).catch((e: Error) => this.logger.warn(`Background ${mail.tag} email not sent: ${e.message}`)),
+    );
+  }
+}
+
+/**
+ * Keeps work alive after the response is sent. On Vercel the function is otherwise frozen
+ * as soon as the response ends; elsewhere the promise simply runs to completion.
+ */
+export function runInBackground(p: Promise<unknown>): void {
+  try {
+    waitUntil(p);
+  } catch {
+    void p;
   }
 }
 

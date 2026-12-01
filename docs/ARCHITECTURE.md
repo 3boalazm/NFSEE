@@ -9,11 +9,12 @@ _Last updated: 2026-12-01_
 | Layer | Tech | Notes |
 | --- | --- | --- |
 | Public web + dashboards | Next.js 16 App Router, Tailwind 4 | Server components fetch the API with the visitor's cookies; browser calls go through the same-origin `/api/*` rewrite, so the session cookie is `httpOnly` + `SameSite=Lax` with no CORS. |
-| API | NestJS 12 (ESM), class-validator, @nestjs/throttler | One module per domain: `auth`, `me`, `profiles`, `cards`, `public`, `contacts`, `analytics`, `organizations`, `admin`, `notifications`, `storage`, plus global `access` (authorization rules) and `audit`. |
+| API | NestJS 12 (ESM), class-validator | One module per domain: `auth`, `me`, `profiles`, `cards`, `public`, `contacts`, `analytics`, `organizations`, `orders`, `privacy`, `jobs`, `monitoring`, `admin`, `notifications`, `storage`, plus global `access` (authorization rules) and `audit`. Rate limiting is an in-house guard (`common/throttle.ts`) backed by Upstash Redis when connected. |
 | Data | PostgreSQL + Prisma 7 (driver adapter `@prisma/adapter-pg`) | Schema: `apps/api/prisma/schema.prisma`. Local dev uses `prisma dev` (no Docker). |
-| Storage | Local disk (`StorageService`) | Same `saveImage()` contract to be swapped for S3-compatible storage. Uploads are sniffed by magic bytes (JPG/PNG/WebP, ≤4 MB). |
+| Storage | Vercel Blob in production, local disk in dev (`StorageService`) | Uploads are sniffed by magic bytes (JPG/PNG/WebP, ≤4 MB). |
 | Auth | Email OTP → opaque session token | 6-digit code, HMAC-hashed, 10-min TTL, 5 attempts, 5 requests/hour/email in production (30 in dev), atomic consume. Session token stored as SHA-256; revocable. |
-| Email | Resend REST API (`MailService`, no SDK) | Bilingual escaped templates. OTP is sent synchronously (an undelivered code is deleted so it doesn't count toward the limit); invites report `emailSent`; new-contact emails go out after commit and never block the visitor. Idempotency keys on OTP and invites. |
+| Email | Resend REST API (`MailService`, no SDK) | Bilingual escaped templates. OTP is sent synchronously (an undelivered code is deleted so it doesn't count toward the limit); invites report `emailSent`; background emails (new contact, follow-ups, orders, privacy, admin alerts) run after the response via Vercel `waitUntil`. Idempotency keys everywhere. Users can mute new-contact and follow-up emails. |
+| Scheduled jobs | Vercel Cron → `GET /cron/daily` (06:00 UTC, `CRON_SECRET`) | Follow-up reminder digests (Cairo day boundaries, one reminder per follow-up date) and data retention. |
 
 ```
 NFC tap / QR scan
@@ -48,11 +49,21 @@ Exchange   → Consent row + Contact (dedupe) + ContactExchange + activity + not
 | Exchange requests / completed | `EXCHANGE_STARTED` (form opened) / `EXCHANGE_COMPLETED` (submitted with consent). |
 | CTA clicks | `CTA_CLICK` with `meta.cta` = link kind. |
 
-IPs are stored only as HMAC hashes on exchanges. Retention job for events/IP hashes is a TODO (see §5).
+IPs are stored only as HMAC hashes on exchanges.
+
+**Retention (daily job):** analytics events 395 days · exchange IP hash and user agent 90 days · soft-deleted contacts purged after 30 days · read notifications 180 days · unverified privacy requests 30 days · expired sessions and day-old OTP codes · error events 90 days since last seen. Overridable with `RETENTION_*` env vars.
+
+## 3b. Card orders
+
+`CardOrder`: `PENDING → CONFIRMED → IN_PRODUCTION → SHIPPED → DELIVERED`, cancel allowed until shipped (the customer can cancel only while `PENDING`). Payment is cash on delivery, InstaPay or bank transfer, confirmed by an admin (`paymentStatus`); delivered COD orders are marked paid. `ONLINE` is reserved for a card gateway. Admins allocate unclaimed inventory of the ordered type to the order (`Card.orderId`; org orders also set `organizationId`), download the encoding sheet, and can't ship until every card is allocated. Cancelling returns never-claimed cards to stock. The customer still activates each card with the one-time code from its packaging, so an intercepted parcel is useless without the code.
+
+## 3c. Privacy requests
+
+Filing a request emails a confirmation link (7 days, single use); nothing is actionable until the requester confirms they own the email. Admins preview every matching contact across all accounts, then fulfil: deletion hard-deletes the contacts, redacts exchange payloads and IP data, keeps consent proof without identifiers, notifies the owners and emails the requester. Correction requests notify the owners with the requester's message. Everything is audited.
 
 ## 4. Security controls in place
 
-Rate limits (global 300/min; OTP 5/min; claim 10/hour; exchange 5/min; events 60/min) · strict DTO validation (`whitelist` + `forbidNonWhitelisted`) · honeypot on the exchange form · activation-code and OTP hashing · session revocation on logout/suspension · org-scope checks on every card/contact/profile action · last-admin protection · CSV formula-injection escaping · image magic-byte sniffing · audit log for card claim/assign/unassign/suspend/reactivate/replace, inventory batches, code regeneration, membership changes, invites, contact exports/deletes, admin actions.
+Rate limits (global 300/min; OTP 5/min; orders 5/min; privacy requests 3/min; error reports 20/min; claim 10/hour; exchange 5/min; events 60/min) · strict DTO validation (`whitelist` + `forbidNonWhitelisted`) · honeypot on the exchange form · activation-code and OTP hashing · session revocation on logout/suspension · org-scope checks on every card/contact/profile action · last-admin protection · CSV formula-injection escaping · image magic-byte sniffing · audit log for card claim/assign/unassign/suspend/reactivate/replace, inventory batches, code regeneration, membership changes, invites, contact exports/deletes, orders (create/allocate/status), privacy fulfilment, job runs, admin actions · privacy requests require email confirmation before any action · cron endpoint requires `CRON_SECRET`.
 
 ## 5. MVP checklist status (49 items)
 
@@ -68,16 +79,19 @@ Rate limits (global 300/min; OTP 5/min; claim 10/hour; exchange 5/min; events 60
 
 **Analytics**: ✅ NFC-attributed opens · ✅ QR opens · ✅ Profile views · ✅ CTA clicks · ✅ Contact saves · ✅ Completed exchanges · ✅ Basic charts and date filters
 
-**Business**: ✅ Create organization · ✅ Invite team members (link-based; email delivery ⏳) · ✅ Assign cards · ✅ Company branding · ✅ Member permissions (Admin / Member) · ✅ Team analytics · ✅ Organization contact ownership settings
+**Business**: ✅ Create organization · ✅ Invite team members (email via Resend + copyable link) · ✅ Assign cards · ✅ Company branding · ✅ Member permissions (Admin / Member) · ✅ Team analytics · ✅ Organization contact ownership settings
 
 **Platform Operations**: ✅ User management · ✅ Organization management · ✅ Inventory management (batches + one-time codes + encoding CSV) · ✅ Card assignment support (allocate to org, regenerate code, suspend) · ✅ Audit logs · ✅ Basic operational dashboard
 
 ### Remaining before pilot
 
-1. ~~Transactional email~~ **Done (Resend):** OTP codes, invites and new-contact notifications, bilingual, `src/mail/`. Remaining: verify the sending domain in Resend and set `RESEND_API_KEY` / `MAIL_FROM` in production. A per-user preference to mute new-contact emails is a nice-to-have.
-2. **S3-compatible storage** implementation of `StorageService`.
-3. ~~Production deploy~~ **Done (2026-12-01):** both apps on Vercel (fra1), Neon Postgres, Vercel Blob. See README → Production. Remaining: custom domain, then update `PUBLIC_WEB_URL` **before encoding any chip**. Also a shared rate-limit store (Upstash Redis / Vercel Firewall) to replace the per-instance in-memory limiter.
-4. **Data retention job** for analytics events / IP hashes; privacy request fulfilment tooling.
+Done 2026-12-01: follow-up reminders, data retention job, privacy request fulfilment with email verification, shared rate-limit store support, built-in error monitoring, card ordering and fulfilment, CI. Status of the original list:
+
+1. ~~Transactional email~~ **Done (Resend):** OTP codes, invites and new-contact notifications, bilingual, `src/mail/`. Remaining: verify the sending domain in Resend and set `RESEND_API_KEY` / `MAIL_FROM` in production. Users can mute new-contact and follow-up emails in Settings.
+2. ~~S3-compatible storage~~ **Done:** Vercel Blob.
+3. ~~Production deploy~~ **Done (2026-12-01):** both apps on Vercel (fra1), Neon Postgres, Vercel Blob. See README → Production. Remaining: custom domain, then update `PUBLIC_WEB_URL` **before encoding any chip**. Shared rate limits: code is ready; connect an Upstash Redis database to `nfsee-api`.
+4. ~~Data retention job; privacy request fulfilment tooling~~ **Done.**
 5. **Hardware batch testing** (NTAG213/215/216) on the device matrix in PRD §10: iPhone generations, Samsung, Pixel, mid-range Android, NFC disabled, weak network, repeated reads.
 6. Performance pass on `/p/{slug}` (LCP < 2.5 s target) and a load test of `/c/{token}`.
-7. Automated test suite in CI (convert `test/smoke.mjs` into Vitest e2e + add web Playwright flows).
+7. ~~Automated test suite in CI~~ **Done** (GitHub Actions: unit tests + full API smoke on a fresh Postgres + web build). Next: Playwright browser flows.
+8. **Online card payments** (Paymob / Fawry / Stripe): plug into `PaymentMethod.ONLINE` once a provider is chosen.

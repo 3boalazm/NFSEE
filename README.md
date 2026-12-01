@@ -53,7 +53,9 @@ cd apps/api
 node test/smoke.mjs   # 43 end-to-end acceptance checks against the running API
 ```
 
-The smoke test consumes seed activation codes; reset with `npx prisma migrate reset --force && npm run db:seed`.
+The smoke test consumes seed activation codes, so it passes once per fresh database; reset with `npx prisma migrate reset --force && npm run db:seed`.
+
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: API typecheck, lint, unit tests, then migrations + seed on a fresh Postgres and the full smoke test against the built API; web typecheck, lint and production build.
 
 ## Key URLs
 
@@ -81,6 +83,11 @@ The smoke test consumes seed activation codes; reset with `npx prisma migrate re
 - The first platform admin comes from `PLATFORM_ADMIN_EMAILS` (comma-separated) on `nfsee-api`. Listed emails are promoted when they sign in.
 - `PUBLIC_WEB_URL` on `nfsee-api` is the base of every NFC/QR card URL. **Move to the final custom domain before encoding any chip**, then update this variable and redeploy.
 
+- **Daily job:** Vercel Cron calls `GET /cron/daily` on `nfsee-api` at 06:00 UTC (`apps/api/vercel.json`). It sends follow-up reminder digests and runs the data-retention clean-up. `CRON_SECRET` must be set on `nfsee-api` (it is). Admins can also run each job from `/admin`.
+- **Shared rate limits:** connect an Upstash Redis database to `nfsee-api` (Vercel → Storage → Upstash → Connect). The API picks up `KV_REST_API_URL` / `KV_REST_API_TOKEN` on the next deploy. Until then each instance counts on its own.
+- **Card orders:** prices come from `PRICE_PVC_EGP`, `PRICE_METAL_EGP`, `SHIPPING_EGP` (defaults 350 / 1200 / 70). Cash on delivery is always offered; InstaPay and bank transfer appear once `PAYMENT_INSTAPAY` / `PAYMENT_BANK` hold the details to show customers.
+- **Error monitoring:** API 5xx errors, Next.js server errors and browser errors are grouped in `/admin/errors`. Platform admins get an email for each new error or regression (at most 10 per hour per instance).
+
 Gotchas we hit, so you don't hit them again:
 - Vercel's function loader can't `require()` ESM. Nest 12 is ESM-only, so CommonJS Nest add-ons (like `@nestjs/throttler`) crash at runtime even though they work locally. `src/common/throttle.ts` replaces the throttler.
 - The API entrypoint must not use top-level `await`, or the function hangs.
@@ -88,7 +95,7 @@ Gotchas we hit, so you don't hit them again:
 
 ## Environment
 
-`apps/api/.env` (see `.env.example`): `DATABASE_URL`, `SHADOW_DATABASE_URL`, `PORT`, `PUBLIC_WEB_URL` (base for NFC/QR URLs — must be the production HTTPS domain before encoding real chips), `APP_SECRET`, `OTP_DEV_LOG`, `RESEND_API_KEY`, `MAIL_FROM`.
+`apps/api/.env` (see `.env.example`, which documents each one): `DATABASE_URL`, `SHADOW_DATABASE_URL`, `PORT`, `PUBLIC_WEB_URL` (base for NFC/QR URLs — must be the production HTTPS domain before encoding real chips), `APP_SECRET`, `OTP_DEV_LOG`, `RESEND_API_KEY`, `MAIL_FROM`, `PLATFORM_ADMIN_EMAILS`, `CRON_SECRET`, `APP_TIME_ZONE`, Upstash Redis (`UPSTASH_REDIS_REST_*` or `KV_REST_API_*`), order prices and payment details, retention overrides.
 
 ### Email (Resend)
 

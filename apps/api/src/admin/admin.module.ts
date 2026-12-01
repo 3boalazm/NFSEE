@@ -26,7 +26,6 @@ import {
   CardType,
   ChipType,
   OrgStatus,
-  PrivacyRequestStatus,
   Prisma,
   UserStatus,
 } from '../generated/prisma/client.js';
@@ -77,9 +76,6 @@ class UpdateOrgStatusDto {
   @IsEnum(OrgStatus) status: OrgStatus;
 }
 
-class UpdatePrivacyDto {
-  @IsEnum(PrivacyRequestStatus) status: PrivacyRequestStatus;
-}
 
 @Injectable()
 export class AdminService {
@@ -403,19 +399,6 @@ export class AdminController {
   @Get('audit-logs')
   auditLogs(@Query() q: AuditQuery) {
     return this.admin.auditLogs(q);
-  }
-
-  @Get('privacy-requests')
-  privacyRequests() {
-    return this.prisma.privacyRequest.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
-  }
-
-  @Patch('privacy-requests/:id')
-  updatePrivacy(@Param('id') id: string, @Body() dto: UpdatePrivacyDto) {
-    return this.prisma.privacyRequest.update({
-      where: { id },
-      data: { status: dto.status, resolvedAt: dto.status === 'OPEN' ? null : new Date() },
-    });
   }
 }
 

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Module, Patch } from '@nestjs/common';
-import { IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { type AuthUser, CurrentUser } from '../common/auth.js';
 import { Locale } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -10,6 +10,12 @@ class UpdateMeDto {
 
   @IsOptional() @IsEnum(Locale)
   locale?: Locale;
+
+  @IsOptional() @IsBoolean()
+  emailNewContacts?: boolean;
+
+  @IsOptional() @IsBoolean()
+  emailFollowUps?: boolean;
 }
 
 @Controller('me')
@@ -22,6 +28,7 @@ export class MeController {
       where: { id: auth.id },
       select: {
         id: true, email: true, name: true, locale: true, isPlatformAdmin: true, createdAt: true,
+        emailNewContacts: true, emailFollowUps: true,
         memberships: {
           where: { status: 'ACTIVE' },
           select: { id: true, role: true, organization: { select: { id: true, name: true, slug: true, logoUrl: true, brandColor: true } } },
@@ -38,7 +45,7 @@ export class MeController {
     return this.prisma.user.update({
       where: { id: auth.id },
       data: dto,
-      select: { id: true, email: true, name: true, locale: true },
+      select: { id: true, email: true, name: true, locale: true, emailNewContacts: true, emailFollowUps: true },
     });
   }
 

@@ -19,7 +19,6 @@ import {
   Equals,
   IsBoolean,
   IsEmail,
-  IsEnum,
   IsIn,
   IsObject,
   IsOptional,
@@ -36,7 +35,7 @@ import { toVCard } from '../common/formats.js';
 import { normalizeEmail, normalizePhone } from '../common/normalize.js';
 import { config } from '../config.js';
 import { ContactsModule, ContactsService } from '../contacts/contacts.module.js';
-import { PrivacyRequestType, Prisma, TrafficSource } from '../generated/prisma/client.js';
+import { Prisma, TrafficSource } from '../generated/prisma/client.js';
 import { MailService } from '../mail/mail.module.js';
 import { newContactEmail } from '../mail/templates.js';
 import { NotificationsService } from '../notifications/notifications.module.js';
@@ -110,16 +109,6 @@ class ExchangeDto {
   website?: string;
 }
 
-class PrivacyRequestDto {
-  @IsEnum(PrivacyRequestType)
-  type: PrivacyRequestType;
-
-  @IsEmail()
-  email: string;
-
-  @IsOptional() @IsString() @MaxLength(2000)
-  message?: string;
-}
 
 @Injectable()
 export class PublicService {
@@ -135,7 +124,7 @@ export class PublicService {
   async findPublicProfile(slug: string) {
     const p = await this.prisma.profile.findUnique({
       where: { slug },
-      include: { links: true, organization: true, user: { select: { status: true, email: true, locale: true } } },
+      include: { links: true, organization: true, user: { select: { status: true, email: true, locale: true, emailNewContacts: true } } },
     });
     if (!p || p.status !== 'PUBLISHED' || p.user.status !== 'ACTIVE') return null;
     if (p.organization && p.organization.status !== 'ACTIVE') return null;
@@ -277,7 +266,7 @@ export class PublicService {
     });
 
     // After commit, never blocks or fails the visitor's request.
-    this.mail.sendInBackground({
+    if (profile.user.emailNewContacts) this.mail.sendInBackground({
       to: profile.user.email,
       tag: 'new-contact',
       ...newContactEmail(profile.user.locale, {
@@ -371,16 +360,6 @@ export class PublicController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   exchange(@Body() dto: ExchangeDto, @Req() req: AppRequest) {
     return this.svc.exchange(dto, { vid: visitorId(req), ip: clientIp(req), userAgent: req.headers['user-agent'] });
-  }
-
-  @Post('privacy-requests')
-  @HttpCode(201)
-  @Throttle({ default: { limit: 3, ttl: 60_000 } })
-  async privacyRequest(@Body() dto: PrivacyRequestDto) {
-    await this.prisma.privacyRequest.create({
-      data: { type: dto.type, email: normalizeEmail(dto.email)!, message: dto.message },
-    });
-    return { ok: true };
   }
 }
 

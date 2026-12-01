@@ -17,6 +17,10 @@ import { PrismaModule } from './prisma/prisma.service.js';
 import { ProfilesModule } from './profiles/profiles.module.js';
 import { PublicModule } from './public/public.module.js';
 import { StorageModule } from './storage/storage.module.js';
+import { JobsModule } from './jobs/jobs.module.js';
+import { MonitoringModule } from './monitoring/monitoring.module.js';
+import { OrdersModule } from './orders/orders.module.js';
+import { PrivacyModule } from './privacy/privacy.module.js';
 
 @Controller()
 class HealthController {
@@ -44,6 +48,10 @@ class HealthController {
     PublicModule,
     OrganizationsModule,
     AdminModule,
+    OrdersModule,
+    PrivacyModule,
+    JobsModule,
+    MonitoringModule,
   ],
   controllers: [HealthController],
   providers: [

@@ -12,6 +12,7 @@ import {
   Plus,
   Settings,
   Shield,
+  ShoppingBag,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -116,6 +117,7 @@ export function DashboardShell({ me, children }: { me: Me; children: React.React
     { href: "/dashboard", label: t.nav.overview, icon: LayoutDashboard, exact: true },
     { href: "/dashboard/profile", label: t.nav.profile, icon: IdCard },
     { href: "/dashboard/cards", label: t.nav.cards, icon: CreditCard },
+    { href: "/dashboard/orders", label: t.nav.orders, icon: ShoppingBag },
     { href: "/dashboard/contacts", label: t.nav.contacts, icon: Users },
     { href: "/dashboard/analytics", label: t.nav.analytics, icon: BarChart3 },
     { href: "/dashboard/settings", label: t.nav.settings, icon: Settings },

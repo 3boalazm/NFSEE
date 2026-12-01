@@ -12,7 +12,7 @@ export function escapeHtml(v: string): string {
   return v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-function layout(locale: MailLocale, body: string, footer: string): string {
+export function layout(locale: MailLocale, body: string, footer: string): string {
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
   const font = locale === 'ar' ? "Tahoma, 'Segoe UI', Arial, sans-serif" : "'Segoe UI', Helvetica, Arial, sans-serif";
   return `<!doctype html>
@@ -32,7 +32,7 @@ function layout(locale: MailLocale, body: string, footer: string): string {
 </html>`;
 }
 
-function button(href: string, label: string): string {
+export function button(href: string, label: string): string {
   return `<a href="${escapeHtml(href)}" style="display:inline-block;background:#111114;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:10px;">${escapeHtml(label)}</a>`;
 }
 

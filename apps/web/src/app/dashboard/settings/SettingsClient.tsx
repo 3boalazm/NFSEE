@@ -1,10 +1,10 @@
 "use client";
 
-import { Building2, ChevronRight } from "lucide-react";
+import { Bell, Building2, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Badge, Button, ErrorText, Field, Input, PageHeader, Panel, Select } from "@/components/ui";
+import { Badge, Button, cn, ErrorText, Field, Input, PageHeader, Panel, Select } from "@/components/ui";
 import { setLocaleCookie, useI18n } from "@/i18n/client";
 import { api, errorMessage } from "@/lib/api.client";
 import type { Locale, OrgRole } from "@/lib/types";
@@ -15,11 +15,18 @@ export interface OrgMembership {
   organization: { id: string; name: string; slug: string; logoUrl: string | null; brandColor: string | null };
 }
 
+export interface EmailPrefs {
+  emailNewContacts: boolean;
+  emailFollowUps: boolean;
+}
+
 export function SettingsClient({
   me,
+  emailPrefs,
   memberships,
 }: {
   me: { name: string | null; email: string; locale: Locale };
+  emailPrefs: EmailPrefs;
   memberships: OrgMembership[];
 }) {
   const { t } = useI18n();
@@ -27,6 +34,7 @@ export function SettingsClient({
     <div className="space-y-6">
       <PageHeader title={t.settings.title} />
       <AccountPanel me={me} />
+      <EmailPrefsPanel initial={emailPrefs} />
       <OrgsPanel memberships={memberships} />
     </div>
   );
@@ -93,6 +101,81 @@ function AccountPanel({ me }: { me: { name: string | null; email: string; locale
         </div>
       </form>
     </Panel>
+  );
+}
+
+function EmailPrefsPanel({ initial }: { initial: EmailPrefs }) {
+  const { t } = useI18n();
+  const [prefs, setPrefs] = useState(initial);
+  const [pending, setPending] = useState<keyof EmailPrefs | null>(null);
+  const [saved, setSaved] = useState<keyof EmailPrefs | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle(key: keyof EmailPrefs) {
+    const value = !prefs[key];
+    setPrefs((p) => ({ ...p, [key]: value }));
+    setPending(key);
+    setSaved(null);
+    setError(null);
+    try {
+      const r = await api<Partial<EmailPrefs>>("/me", { method: "PATCH", body: { [key]: value } });
+      setPrefs((p) => ({ ...p, [key]: r?.[key] ?? value }));
+      setSaved(key);
+    } catch (err) {
+      setPrefs((p) => ({ ...p, [key]: !value }));
+      setError(errorMessage(err));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  const rows: { key: keyof EmailPrefs; label: string; hint: string }[] = [
+    { key: "emailNewContacts", label: t.settings.emailNewContacts, hint: t.settings.emailNewContactsHint },
+    { key: "emailFollowUps", label: t.settings.emailFollowUps, hint: t.settings.emailFollowUpsHint },
+  ];
+
+  return (
+    <Panel title={t.settings.emailPrefs}>
+      <div className="max-w-xl space-y-4">
+        {rows.map((r) => (
+          <div key={r.key} className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div id={`pref-${r.key}`} className="text-sm font-medium">
+                {r.label}
+              </div>
+              <p className="mt-0.5 text-xs text-muted">
+                {r.hint}
+                {saved === r.key && <span className="ms-2 text-emerald-700">{t.common.saved}</span>}
+              </p>
+            </div>
+            <Switch checked={prefs[r.key]} disabled={pending !== null} onChange={() => toggle(r.key)} labelledBy={`pref-${r.key}`} />
+          </div>
+        ))}
+        <ErrorText>{error}</ErrorText>
+        <p className="flex items-center gap-2 border-t border-border pt-4 text-xs text-muted">
+          <Bell className="size-3.5 shrink-0" /> {t.settings.inAppAlwaysOn}
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+function Switch({ checked, disabled, onChange, labelledBy }: { checked: boolean; disabled?: boolean; onChange: () => void; labelledBy: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-labelledby={labelledBy}
+      disabled={disabled}
+      onClick={onChange}
+      className={cn(
+        "flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors disabled:opacity-60",
+        checked ? "justify-end bg-foreground" : "justify-start bg-black/15",
+      )}
+    >
+      <span className="size-5 rounded-full bg-white shadow-sm" />
+    </button>
   );
 }
 
