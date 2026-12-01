@@ -16,6 +16,7 @@ export interface AdminCard {
   status: string;
   chip: string;
   type: string;
+  materialId: string | null;
   createdAt: string;
   activatedAt: string | null;
   nfcUrl: string;
@@ -24,7 +25,7 @@ export interface AdminCard {
   organization: { id: string; name: string } | null;
   activeProfile: { slug: string; displayName: string } | null;
   activationCode: { consumedAt: string | null; expiresAt: string } | null;
-  batch: { name: string } | null;
+  batch: { name: string; materialName: { en: string; ar: string } | null } | null;
 }
 
 function codeState(c: AdminCard): { label: string; color: "green" | "amber" | "red" | "gray" } {
@@ -137,7 +138,7 @@ export function CardsTable({ items, orgs }: { items: AdminCard[]; orgs: OrgOptio
                 <Td>{c.organization ? <span className="max-w-[12rem] truncate">{c.organization.name}</span> : <span className="text-muted">—</span>}</Td>
                 <Td className="whitespace-nowrap text-xs">
                   <div className="font-mono">{c.chip}</div>
-                  <div className="text-muted">{humanize(c.type)}</div>
+                  <div className="text-muted">{c.batch?.materialName?.en || c.batch?.materialName?.ar || c.materialId || humanize(c.type)}</div>
                 </Td>
                 <Td>
                   <Badge color={cs.color}>{cs.label}</Badge>

@@ -28,6 +28,7 @@ async function makeCard(serial: string, opts: { organizationId?: string } = {}) 
     data: {
       serial,
       token,
+      materialId: 'pvc',
       organizationId: opts.organizationId,
       activationCode: { create: { codeHash: activationCodeHash(code), expiresAt: yearAhead } },
     },
@@ -131,7 +132,7 @@ async function main() {
   });
 
   // ── Inventory ─────────────────────────────────────────────
-  const batch = await prisma.cardBatch.create({ data: { name: 'Pilot batch #1', quantity: 14, chipType: 'NTAG215' } });
+  const batch = await prisma.cardBatch.create({ data: { name: 'Pilot batch #1', quantity: 14, chipType: 'NTAG215', materialId: 'pvc', materialName: { en: 'PVC card', ar: 'كارت PVC' } } });
   const rows: string[][] = [];
   const cards = [];
   for (let i = 1; i <= 14; i++) {

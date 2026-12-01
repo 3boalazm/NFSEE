@@ -89,7 +89,7 @@ export default async function AdminOrderPage(props: PageProps<"/admin/orders/[id
             id={o.id}
             number={o.number}
             status={o.status}
-            cardType={o.cardType}
+            cardType={materialOf(o)}
             quantity={o.quantity}
             inventoryAvailable={o.inventoryAvailable}
             cards={o.cards}

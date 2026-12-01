@@ -3,11 +3,10 @@
 import { ArrowDown, ArrowUp, Check, ImagePlus, Plus, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
-import { Button, ErrorText, Field, Input, Panel, Select, Textarea, cn } from "@/components/ui";
+import { Button, ErrorText, Field, Input, Panel, Textarea, cn } from "@/components/ui";
 import { api, errorMessage, uploadImage } from "@/lib/api.client";
 import { fmtMoney } from "../_components/shared";
 
-type InventoryType = "PVC_STANDARD" | "METAL";
 type MethodKey = "CASH_ON_DELIVERY" | "INSTAPAY" | "BANK_TRANSFER";
 
 export interface Material {
@@ -17,7 +16,6 @@ export interface Material {
   unitPrice: number;
   imageUrl: string | null;
   enabled: boolean;
-  inventoryType: InventoryType;
 }
 
 export interface OrderSettings {
@@ -241,7 +239,7 @@ export function OrderSettingsForm({ initial }: { initial: OrderSettings }) {
   function addMaterial() {
     setMaterials((ms) => [
       ...ms,
-      { id: newMaterialId(`material-${ms.length + 1}`, new Set(ms.map((m) => m.id))), nameEn: "", nameAr: "", price: "", imageUrl: null, enabled: true, inventoryType: "PVC_STANDARD" },
+      { id: newMaterialId(`material-${ms.length + 1}`, new Set(ms.map((m) => m.id))), nameEn: "", nameAr: "", price: "", imageUrl: null, enabled: true },
     ]);
   }
   function removeMaterial(i: number) {
@@ -267,7 +265,7 @@ export function OrderSettingsForm({ initial }: { initial: OrderSettings }) {
         }
       >
         <p className="-mt-1 mb-4 text-sm text-muted">
-          Each material shows on the order form with its name in the customer&apos;s language, its price and its photo if you add one. Turn one off to hide it without deleting it.
+          Each material shows on the order form with its name in the customer&apos;s language, its price and its photo if you add one. Inventory batches are created per material, and orders are filled from the same material&apos;s stock. Turn a material off to hide it; one with stock or open orders can&apos;t be removed.
         </p>
         <div className="space-y-4">
           {materials.map((m, i) => {
@@ -285,12 +283,6 @@ export function OrderSettingsForm({ initial }: { initial: OrderSettings }) {
                     </Field>
                     <Field label="Price per card (EGP)">
                       <Input type="number" inputMode="decimal" min={0} step="0.01" value={m.price} onChange={(e) => setMaterial(i, { price: e.target.value })} />
-                    </Field>
-                    <Field label="Cards come from" hint="Inventory stock used when auto-allocating cards to an order">
-                      <Select value={m.inventoryType} onChange={(e) => setMaterial(i, { inventoryType: e.target.value as InventoryType })}>
-                        <option value="PVC_STANDARD">PVC inventory</option>
-                        <option value="METAL">Metal inventory</option>
-                      </Select>
                     </Field>
                   </div>
                 </div>

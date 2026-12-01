@@ -88,14 +88,14 @@ describe('order settings', () => {
 
   it('accepts a new material with an uploaded image', () => {
     const s = valid();
-    s.materials.push({ id: 'wood', nameEn: 'Wood', nameAr: 'خشب', unitPrice: 50000, imageUrl: 'https://x.public.blob.vercel-storage.com/images/a.webp', enabled: true, inventoryType: 'PVC_STANDARD' });
+    s.materials.push({ id: 'wood', nameEn: 'Wood', nameAr: 'خشب', unitPrice: 50000, imageUrl: 'https://x.public.blob.vercel-storage.com/images/a.webp', enabled: true });
     expect(validateOrderSettings(s).materials).toHaveLength(3);
   });
 
   it('lists every problem at once', () => {
     const s = valid();
     s.materials = s.materials.map((m: object) => ({ ...m, enabled: false }));
-    s.materials.push({ id: 'pvc', nameEn: '', nameAr: '', unitPrice: 1, imageUrl: 'javascript:alert(1)', enabled: false, inventoryType: 'WOOD' });
+    s.materials.push({ id: 'pvc', nameEn: '', nameAr: '', unitPrice: 1, imageUrl: 'javascript:alert(1)', enabled: false });
     s.paymentMethods.INSTAPAY.enabled = true;
     s.shipping = -5;
     try {
@@ -109,7 +109,6 @@ describe('order settings', () => {
           'Material 3: add a name',
           'Material 3: duplicate id',
           'Material 3: image must be an uploaded image',
-          'Material 3: choose the inventory stock',
           'Add payment details for InstaPay before enabling it',
           expect.stringContaining('Shipping'),
         ]),
@@ -124,10 +123,15 @@ describe('order settings', () => {
     expect(() => validateOrderSettings(s)).toThrow();
   });
 
+  it('drops the old inventoryType field from stored materials', () => {
+    const m = mergeOrderSettings({ materials: [{ id: 'wood', nameEn: 'Wood', nameAr: '', unitPrice: 1, imageUrl: null, enabled: true, inventoryType: 'METAL' }] });
+    expect(m.materials[0]).not.toHaveProperty('inventoryType');
+  });
+
   it('converts settings saved before materials existed', () => {
     const m = mergeOrderSettings({ shipping: 5000, cardTypes: { METAL: { unitPrice: 99900, enabled: false } } });
     expect(m.shipping).toBe(5000);
-    expect(m.materials.find((x) => x.id === 'metal')).toMatchObject({ unitPrice: 99900, enabled: false, inventoryType: 'METAL' });
+    expect(m.materials.find((x) => x.id === 'metal')).toMatchObject({ unitPrice: 99900, enabled: false });
     expect(m.materials.find((x) => x.id === 'pvc')).toEqual(DEFAULT_ORDER_SETTINGS.materials[0]);
   });
 

@@ -279,13 +279,16 @@ enum LinkKind {
 // ─────────────────────────────────────────────────────────────
 
 model CardBatch {
-  id               String   @id @default(cuid())
-  name             String
-  chipType         ChipType @default(NTAG215)
-  cardType         CardType @default(PVC_STANDARD)
-  quantity         Int
-  notes            String?
-  createdAt        DateTime @default(now())
+  id           String   @id @default(cuid())
+  name         String
+  chipType     ChipType @default(NTAG215)
+  cardType     CardType @default(PVC_STANDARD)
+  // material from the admin catalog (app_settings "orders"), name copied so it survives renames
+  materialId   String?
+  materialName Json? // { en, ar }
+  quantity     Int
+  notes        String?
+  createdAt    DateTime @default(now())
 
   cards Card[]
 
@@ -293,15 +296,17 @@ model CardBatch {
 }
 
 model Card {
-  id     String     @id @default(cuid())
+  id         String     @id @default(cuid())
   // random, URL-safe identifier written into the NDEF URL: https://host/c/{token}
-  token  String     @unique
+  token      String     @unique
   // human-readable serial printed on packaging / used by support
-  serial String     @unique
-  type   CardType   @default(PVC_STANDARD)
-  chip   ChipType   @default(NTAG215)
-  status CardStatus @default(UNASSIGNED)
-  label  String?
+  serial     String     @unique
+  type       CardType   @default(PVC_STANDARD)
+  chip       ChipType   @default(NTAG215)
+  status     CardStatus @default(UNASSIGNED)
+  // material from the admin catalog; orders are fulfilled from cards of the same material
+  materialId String?
+  label      String?
 
   batchId         String?
   ownerUserId     String?
@@ -332,6 +337,7 @@ model Card {
   @@index([organizationId])
   @@index([status])
   @@index([orderId])
+  @@index([materialId, status])
   @@map("cards")
 }
 

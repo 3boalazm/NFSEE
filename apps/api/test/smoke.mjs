@@ -225,7 +225,7 @@ check('other users cannot see the order', (await call('GET', `/orders/${order.bo
 check('cannot ship before confirming', (await call('PATCH', `/admin/orders/${order.body.id}`, { token: admin, body: { status: 'SHIPPED' } })).status === 400);
 check('admin confirms', (await call('PATCH', `/admin/orders/${order.body.id}`, { token: admin, body: { status: 'CONFIRMED' } })).body.status === 'CONFIRMED');
 check('customer can no longer cancel a confirmed order', (await call('POST', `/orders/${order.body.id}/cancel`, { token: demo })).status === 400);
-await call('POST', '/admin/card-batches', { token: admin, body: { name: 'Order stock', quantity: 2 } });
+await call('POST', '/admin/card-batches', { token: admin, body: { name: 'Order stock', quantity: 2, materialId: orderBody.materialId } });
 const alloc = await call('POST', `/admin/orders/${order.body.id}/allocate`, { token: admin, body: {} });
 check('admin allocates cards from inventory', alloc.status === 200 && alloc.body.allocated.length === 2 && alloc.body.remaining === 0, alloc.body);
 const csvRes = await call('GET', `/admin/orders/${order.body.id}/encoding.csv`, { token: admin });
@@ -255,7 +255,7 @@ const changed = {
   ...original.body,
   materials: [
     ...original.body.materials.map((m) => (m.id === orderBody.materialId ? { ...m, unitPrice: 41000 } : { ...m, enabled: false })),
-    { id: 'smoke-wood', nameEn: 'Wood', nameAr: 'خشب', unitPrice: 55000, imageUrl: 'https://example.public.blob.vercel-storage.com/images/wood.webp', enabled: true, inventoryType: 'PVC_STANDARD' },
+    { id: 'smoke-wood', nameEn: 'Wood', nameAr: 'خشب', unitPrice: 55000, imageUrl: 'https://example.public.blob.vercel-storage.com/images/wood.webp', enabled: true },
   ],
   freeShippingFromQty: 3,
   paymentMethods: { ...original.body.paymentMethods, INSTAPAY: { enabled: true, instructionsEn: 'Send to test@instapay', instructionsAr: '' } },
@@ -271,7 +271,23 @@ const freeShip = await call('POST', '/orders', { token: demo, body: { ...orderBo
 check('new order uses new price, free shipping and InstaPay instructions', freeShip.status === 201 && freeShip.body.unitPrice === 41000 && freeShip.body.shipping === 0 && freeShip.body.paymentInstructions?.includes('test@instapay'), freeShip.body);
 check('existing orders keep their original price', (await call('GET', `/orders/${order.body.id}`, { token: demo })).body.unitPrice === order.body.unitPrice);
 await call('POST', `/orders/${freeShip.body.id}/cancel`, { token: demo });
-check('settings restored', (await call('PUT', '/admin/settings/orders', { token: admin, body: original.body })).status === 200);
+const woodBatch = await call('POST', '/admin/card-batches', { token: admin, body: { name: 'Wood run', quantity: 2, materialId: 'smoke-wood' } });
+check('inventory batch is created for a material', woodBatch.status === 201 && woodBatch.body.batch.materialId === 'smoke-wood' && woodBatch.body.batch.materialName?.ar === 'خشب', woodBatch.body.batch);
+const stockRows = await call('GET', '/admin/inventory/stock', { token: admin });
+check('stock is counted per material', stockRows.body.find((r) => r.materialId === 'smoke-wood')?.available === 2, stockRows.body);
+await call('PATCH', `/admin/orders/${wood.body.id}`, { token: admin, body: { status: 'CONFIRMED' } });
+const woodAlloc = await call('POST', `/admin/orders/${wood.body.id}/allocate`, { token: admin, body: {} });
+check('orders are filled only from their material stock', woodAlloc.status === 200 && woodAlloc.body.allocated.length === 2, woodAlloc.body);
+const pvcSerial = (await call('GET', `/admin/cards?status=UNASSIGNED&materialId=${orderBody.materialId}`, { token: admin })).body.items.find((c) => !c.orderId)?.serial;
+const order3 = await call('POST', '/orders', { token: demo, body: { ...orderBody, materialId: 'smoke-wood', quantity: 1 }, headers: { 'x-forwarded-for': '10.24.0.1' } });
+await call('PATCH', `/admin/orders/${order3.body.id}`, { token: admin, body: { status: 'CONFIRMED' } });
+check('a card of another material cannot be allocated', pvcSerial && (await call('POST', `/admin/orders/${order3.body.id}/allocate`, { token: admin, body: { serials: [pvcSerial] } })).status === 400);
+await call('PATCH', `/admin/orders/${order3.body.id}`, { token: admin, body: { status: 'CANCELLED' } });
+const removeWood = await call('PUT', '/admin/settings/orders', { token: admin, body: original.body });
+check('a material with stock or open orders cannot be removed', removeWood.status === 400 && JSON.stringify(removeWood.body.message).includes('Turn it off'), removeWood.body);
+await call('PATCH', `/admin/orders/${wood.body.id}`, { token: admin, body: { status: 'CANCELLED' } });
+const restore = { ...original.body, materials: [...original.body.materials, { ...changed.materials.at(-1), enabled: false }] };
+check('settings restored (wood turned off, kept for its stock)', (await call('PUT', '/admin/settings/orders', { token: admin, body: restore })).status === 200);
 
 
 console.log('Arabic error messages');

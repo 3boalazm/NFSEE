@@ -44,6 +44,7 @@ import { CardsModule, cardUrls } from '../cards/cards.module.js';
 import {
   instructionsFor,
   findMaterial,
+  LEGACY_MATERIAL,
   ORDERABLE_TYPES,
   type OrderSettings,
   OrderSettingsService,
@@ -242,7 +243,6 @@ export class OrdersService {
             number: `ORD-${randomString(6, '23456789ABCDEFGHJKLMNPQRSTUVWXYZ')}`,
             userId: user.id,
             organizationId: dto.organizationId ?? null,
-            cardType: material.inventoryType,
             materialId: material.id,
             materialName: { en: material.nameEn || material.nameAr, ar: material.nameAr || material.nameEn },
             materialImageUrl: material.imageUrl,
@@ -371,7 +371,7 @@ export class OrdersService {
       where: { id },
       include: {
         ...ORDER_INCLUDE,
-        cards: { orderBy: { serial: 'asc' }, select: { id: true, serial: true, token: true, status: true, type: true, chip: true } },
+        cards: { orderBy: { serial: 'asc' }, select: { id: true, serial: true, token: true, status: true, materialId: true, chip: true } },
       },
     });
     if (!o) throw new NotFoundException();
@@ -384,11 +384,11 @@ export class OrdersService {
     };
   }
 
-  /** Unclaimed stock of the ordered type that isn't reserved for another order or organization. */
-  private inventoryWhere(o: Pick<CardOrder, 'cardType' | 'organizationId'>): Prisma.CardWhereInput {
+  /** Unclaimed stock of the ordered material that isn't reserved for another order or organization. */
+  private inventoryWhere(o: Pick<CardOrder, 'materialId' | 'cardType' | 'organizationId'>): Prisma.CardWhereInput {
     return {
       status: 'UNASSIGNED',
-      type: o.cardType,
+      materialId: o.materialId ?? LEGACY_MATERIAL[o.cardType] ?? 'pvc',
       orderId: null,
       OR: [{ organizationId: null }, ...(o.organizationId ? [{ organizationId: o.organizationId }] : [])],
       activationCode: { is: { consumedAt: null } },
@@ -542,8 +542,8 @@ export class OrdersService {
   /** Encoding / packing sheet for the allocated cards. */
   async encodingCsv(id: string) {
     const o = await this.adminGet(id);
-    const rows = [['serial', 'nfc_url', 'qr_url', 'chip', 'type']];
-    for (const c of o.cards) rows.push([c.serial, c.nfcUrl, c.qrUrl, c.chip, c.type]);
+    const rows = [['serial', 'nfc_url', 'qr_url', 'chip', 'material']];
+    for (const c of o.cards) rows.push([c.serial, c.nfcUrl, c.qrUrl, c.chip, c.materialId ?? '']);
     return { filename: `${o.number}-encoding.csv`, csv: rows.map((r) => r.join(',')).join('\n') + '\n' };
   }
 }
@@ -638,6 +638,11 @@ export class OrderSettingsController {
   }
 }
 
-@Module({ imports: [CardsModule], controllers: [OrdersController, OrderSettingsController], providers: [OrdersService, OrderSettingsService] })
+@Module({
+  imports: [CardsModule],
+  controllers: [OrdersController, OrderSettingsController],
+  providers: [OrdersService, OrderSettingsService],
+  exports: [OrderSettingsService],
+})
 export class OrdersModule {}
 

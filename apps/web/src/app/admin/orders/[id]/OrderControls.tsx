@@ -402,14 +402,14 @@ export function Fulfilment({ id, number, status, cardType, quantity, inventoryAv
           <div className="rounded-lg border border-border px-4 py-3">
             <div className="text-xs font-medium text-muted">Inventory available</div>
             <div className={`mt-0.5 text-xl font-semibold tabular-nums ${lowStock ? "text-red-600" : ""}`}>{nf.format(inventoryAvailable)}</div>
-            <div className="text-[11px] text-muted">Unclaimed {humanize(cardType)}</div>
+            <div className="text-[11px] text-muted">Unclaimed {cardType} stock</div>
           </div>
         </div>
 
         {lowStock && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <AlertTriangle className="size-4 shrink-0" />
-            Not enough {humanize(cardType).toLowerCase()} stock: {nf.format(remaining)} needed, {nf.format(inventoryAvailable)} available.
+            Not enough {cardType} stock: {nf.format(remaining)} needed, {nf.format(inventoryAvailable)} available.
             <Link href="/admin/inventory" className="font-medium underline">
               Create a batch →
             </Link>

@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, CopyButton, ErrorText, Field, Input, Panel, Select, Textarea } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api.client";
 import { TableShell, Td, Th } from "../_components/Table";
-import { CARD_TYPES, CHIP_TYPES, humanize, type OrgOption } from "../_components/shared";
+import Link from "next/link";
+import { CHIP_TYPES, type MaterialOption, type OrgOption } from "../_components/shared";
 
 interface CreatedCard {
   serial: string;
@@ -40,12 +41,12 @@ function downloadCsv(result: CreateResult) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function CreateBatch({ orgs }: { orgs: OrgOption[] }) {
+export function CreateBatch({ orgs, materials }: { orgs: OrgOption[]; materials: MaterialOption[] }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("50");
   const [chip, setChip] = useState<string>("NTAG215");
-  const [type, setType] = useState<string>("PVC_STANDARD");
+  const [materialId, setMaterialId] = useState<string>(materials.find((m) => m.enabled)?.id ?? materials[0]?.id ?? "");
   const [orgId, setOrgId] = useState("");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
@@ -84,7 +85,7 @@ export function CreateBatch({ orgs }: { orgs: OrgOption[] }) {
           name: name.trim(),
           quantity: qty,
           chip,
-          type,
+          materialId,
           notes: notes.trim() || undefined,
           organizationId: orgId || undefined,
         },
@@ -137,14 +138,18 @@ export function CreateBatch({ orgs }: { orgs: OrgOption[] }) {
               ))}
             </Select>
           </Field>
-          <Field label="Card type">
-            <Select value={type} onChange={(e) => setType(e.target.value)} className="w-full">
-              {CARD_TYPES.map((c) => (
-                <option key={c} value={c}>
-                  {humanize(c)}
+          <Field label="Material" hint="Orders for this material are filled from this stock">
+            <Select value={materialId} onChange={(e) => setMaterialId(e.target.value)} className="w-full" required>
+              {materials.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nameEn || m.nameAr}
+                  {m.enabled ? "" : " (hidden from customers)"}
                 </option>
               ))}
             </Select>
+            <Link href="/admin/settings" className="mt-1 inline-block text-xs text-muted underline-offset-2 hover:underline">
+              Manage materials
+            </Link>
           </Field>
           <Field label="Notes" className="sm:col-span-2 lg:col-span-3">
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={300} placeholder="Supplier, print spec, order reference…" />

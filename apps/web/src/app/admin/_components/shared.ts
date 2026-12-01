@@ -273,3 +273,11 @@ export function requestTime(): number {
 export function materialOf(o: { materialName: { en: string; ar: string } | null; cardType: string }): string {
   return o.materialName?.en || o.materialName?.ar || humanize(o.cardType);
 }
+
+/** Material from the admin catalog (GET /admin/settings/orders → materials). */
+export interface MaterialOption {
+  id: string;
+  nameEn: string;
+  nameAr: string;
+  enabled: boolean;
+}

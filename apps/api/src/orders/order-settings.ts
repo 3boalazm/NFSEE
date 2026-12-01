@@ -9,8 +9,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
  * Orders keep a copy of the prices they were placed at, so changes never touch existing orders.
  */
 
-/** Inventory stock a material's cards are taken from (CardBatch.cardType). */
+/** Card types older clients may still send; mapped to the default materials. */
 export const ORDERABLE_TYPES = ['PVC_STANDARD', 'METAL'] as const;
+export const LEGACY_MATERIAL: Record<string, string> = { PVC_STANDARD: 'pvc', METAL: 'metal' };
 export const PAYMENT_METHODS = ['CASH_ON_DELIVERY', 'INSTAPAY', 'BANK_TRANSFER'] as const;
 export type OrderableType = (typeof ORDERABLE_TYPES)[number];
 export type SettingsPaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -26,8 +27,6 @@ export interface Material {
   /** optional photo shown in the order form */
   imageUrl: string | null;
   enabled: boolean;
-  /** which inventory stock auto-allocation takes cards from */
-  inventoryType: OrderableType;
 }
 
 export interface PaymentMethodSetting {
@@ -51,8 +50,8 @@ export interface OrderSettings {
 export const DEFAULT_ORDER_SETTINGS: OrderSettings = {
   currency: 'EGP',
   materials: [
-    { id: 'pvc', nameEn: 'PVC card', nameAr: 'كارت PVC', unitPrice: 35_000, imageUrl: null, enabled: true, inventoryType: 'PVC_STANDARD' },
-    { id: 'metal', nameEn: 'Metal card', nameAr: 'كارت معدن', unitPrice: 120_000, imageUrl: null, enabled: true, inventoryType: 'METAL' },
+    { id: 'pvc', nameEn: 'PVC card', nameAr: 'كارت PVC', unitPrice: 35_000, imageUrl: null, enabled: true },
+    { id: 'metal', nameEn: 'Metal card', nameAr: 'كارت معدن', unitPrice: 120_000, imageUrl: null, enabled: true },
   ],
   shipping: 7_000,
   freeShippingFromQty: null,
@@ -95,11 +94,18 @@ export function mergeOrderSettings(stored: unknown): OrderSettings {
   const pm = isObj(s['paymentMethods']) ? s['paymentMethods'] : {};
   let materials: Material[];
   if (Array.isArray(s['materials'])) {
-    materials = (s['materials'] as unknown[]).filter(isObj).map((m) => ({ ...d.materials[0]!, ...(m as Partial<Material>) }));
+    materials = (s['materials'] as unknown[]).filter(isObj).map((m) => {
+      const { inventoryType: _old, ...rest } = { ...d.materials[0]!, ...(m as Partial<Material> & { inventoryType?: string }) };
+      return rest;
+    });
   } else if (isObj(s['cardTypes'])) {
     // settings saved before materials existed: { cardTypes: { PVC_STANDARD: {enabled, unitPrice}, METAL: {...} } }
     const ct = s['cardTypes'];
-    materials = d.materials.map((m) => ({ ...m, ...(isObj(ct[m.inventoryType]) ? (ct[m.inventoryType] as Partial<Material>) : {}) }));
+    const typeOf: Record<string, string> = { pvc: 'PVC_STANDARD', metal: 'METAL' };
+    materials = d.materials.map((m) => {
+      const old = ct[typeOf[m.id]!];
+      return { ...m, ...(isObj(old) ? { enabled: old['enabled'] !== false, unitPrice: typeof old['unitPrice'] === 'number' ? old['unitPrice'] : m.unitPrice } : {}) };
+    });
   } else {
     materials = d.materials.map((m) => ({ ...m }));
   }
@@ -145,8 +151,6 @@ export function validateOrderSettings(input: unknown): OrderSettings {
         errors.push(`${label}: image must be an uploaded image`);
       } else imageUrl = img;
     }
-    const inv = v['inventoryType'];
-    if (!ORDERABLE_TYPES.includes(inv as OrderableType)) errors.push(`${label}: choose the inventory stock`);
     return {
       id,
       nameEn,
@@ -154,7 +158,6 @@ export function validateOrderSettings(input: unknown): OrderSettings {
       unitPrice: money(v['unitPrice'], `${label} price`, errors, !enabled),
       imageUrl,
       enabled,
-      inventoryType: (ORDERABLE_TYPES.includes(inv as OrderableType) ? inv : 'PVC_STANDARD') as OrderableType,
     };
   });
   if (!materials.some((m) => m.enabled)) errors.push('Enable at least one material');
@@ -188,11 +191,10 @@ export function validateOrderSettings(input: unknown): OrderSettings {
   return { currency: 'EGP', materials, shipping, freeShippingFromQty, maxQuantity: mq as number, paymentMethods };
 }
 
-/** The enabled material for an order: by id, or (older clients) the first one using that inventory stock. */
+/** The enabled material for an order: by id, or (older clients) by card type mapped to the default materials. */
 export function findMaterial(settings: OrderSettings, materialId?: string, cardType?: string): Material {
-  const m = materialId
-    ? settings.materials.find((x) => x.id === materialId)
-    : settings.materials.find((x) => x.enabled && x.inventoryType === cardType);
+  const id = materialId ?? (cardType ? LEGACY_MATERIAL[cardType] : undefined);
+  const m = settings.materials.find((x) => x.id === id);
   if (!m?.enabled) throw new BadRequestException('This material is not available to order');
   return m;
 }
@@ -226,9 +228,28 @@ export class OrderSettingsService {
     return mergeOrderSettings(row?.value);
   }
 
+  /** A material with unclaimed stock or open orders can be turned off, not removed. */
+  private async assertRemovable(before: OrderSettings, next: OrderSettings) {
+    const removed = before.materials.filter((m) => !next.materials.some((n) => n.id === m.id));
+    const problems: string[] = [];
+    for (const m of removed) {
+      const [stock, open] = await Promise.all([
+        this.prisma.card.count({ where: { materialId: m.id, status: 'UNASSIGNED' } }),
+        this.prisma.cardOrder.count({ where: { materialId: m.id, status: { in: ['PENDING', 'CONFIRMED', 'IN_PRODUCTION'] } } }),
+      ]);
+      if (stock || open) {
+        problems.push(
+          `${m.nameEn || m.nameAr || m.id} still has ${stock} unclaimed card(s) and ${open} open order(s). Turn it off instead of removing it.`,
+        );
+      }
+    }
+    if (problems.length) throw new BadRequestException(problems);
+  }
+
   async update(admin: AuthUser, input: unknown, ip?: string): Promise<OrderSettings> {
     const next = validateOrderSettings(input);
     const before = await this.get();
+    await this.assertRemovable(before, next);
     const value = next as unknown as object;
     await this.prisma.appSetting.upsert({
       where: { key: KEY },

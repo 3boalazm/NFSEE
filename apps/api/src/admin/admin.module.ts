@@ -21,6 +21,8 @@ import { activationCodeHash, newActivationCode, newCardToken } from '../common/c
 import { paginate, PageQuery } from '../common/pagination.js';
 import { config } from '../config.js';
 import { CardsModule, CardsService, cardUrls } from '../cards/cards.module.js';
+import { OrdersModule } from '../orders/orders.module.js';
+import { LEGACY_MATERIAL, OrderSettingsService } from '../orders/order-settings.js';
 import {
   CardStatus,
   CardType,
@@ -39,6 +41,9 @@ class CreateBatchDto {
   quantity: number;
 
   @IsOptional() @IsEnum(ChipType) chip?: ChipType;
+  /** Material from the admin catalog (/admin/settings). */
+  @IsOptional() @IsString() @MaxLength(40) materialId?: string;
+  /** Older clients: PVC_STANDARD / METAL map to the default materials. */
   @IsOptional() @IsEnum(CardType) type?: CardType;
   @IsOptional() @IsString() @MaxLength(300) notes?: string;
   /** Pre-allocate the whole batch to an organization (company order). */
@@ -49,6 +54,7 @@ class CardsQuery extends PageQuery {
   @IsOptional() @IsString() @MaxLength(60) q?: string;
   @IsOptional() @IsEnum(CardStatus) status?: CardStatus;
   @IsOptional() @IsString() batchId?: string;
+  @IsOptional() @IsString() @MaxLength(40) materialId?: string;
 }
 
 class SearchQuery extends PageQuery {
@@ -82,7 +88,41 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly orderSettings: OrderSettingsService,
   ) {}
+
+  /** Unclaimed stock per material: free to allocate vs. already reserved for orders. */
+  async stock() {
+    const [settings, rows] = await Promise.all([
+      this.orderSettings.get(),
+      this.prisma.card.groupBy({
+        by: ['materialId', 'orderId'],
+        where: { status: 'UNASSIGNED' },
+        _count: { _all: true },
+      }),
+    ]);
+    const byMaterial = new Map<string, { available: number; reserved: number }>();
+    for (const r of rows) {
+      const key = r.materialId ?? 'pvc';
+      const e = byMaterial.get(key) ?? { available: 0, reserved: 0 };
+      if (r.orderId) e.reserved += r._count._all;
+      else e.available += r._count._all;
+      byMaterial.set(key, e);
+    }
+    const known = settings.materials.map((m) => ({
+      materialId: m.id,
+      nameEn: m.nameEn || m.nameAr,
+      nameAr: m.nameAr || m.nameEn,
+      enabled: m.enabled,
+      inCatalog: true,
+      ...(byMaterial.get(m.id) ?? { available: 0, reserved: 0 }),
+    }));
+    // stock whose material was removed from the catalog
+    const orphans = [...byMaterial.entries()]
+      .filter(([id]) => !settings.materials.some((m) => m.id === id))
+      .map(([id, v]) => ({ materialId: id, nameEn: id, nameAr: id, enabled: false, inCatalog: false, ...v }));
+    return [...known, ...orphans];
+  }
 
   async overview() {
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -125,6 +165,10 @@ export class AdminService {
       const org = await this.prisma.organization.findUnique({ where: { id: dto.organizationId } });
       if (!org) throw new NotFoundException('Organization not found');
     }
+    const settings = await this.orderSettings.get();
+    const materialId = dto.materialId ?? (dto.type ? LEGACY_MATERIAL[dto.type] : settings.materials[0]?.id);
+    const material = settings.materials.find((m) => m.id === materialId);
+    if (!material) throw new BadRequestException('Choose a material from Settings');
     const serials = await this.nextSerials(dto.quantity);
     const expiresAt = new Date(Date.now() + config.activationCodeTtlDays * 24 * 60 * 60 * 1000);
     const rows = serials.map((serial) => ({ serial, token: newCardToken(), code: newActivationCode() }));
@@ -137,6 +181,8 @@ export class AdminService {
             quantity: dto.quantity,
             chipType: dto.chip ?? 'NTAG215',
             cardType: dto.type ?? 'PVC_STANDARD',
+            materialId: material.id,
+            materialName: { en: material.nameEn || material.nameAr, ar: material.nameAr || material.nameEn },
             notes: dto.notes,
           },
         });
@@ -147,6 +193,7 @@ export class AdminService {
               token: r.token,
               chip: b.chipType,
               type: b.cardType,
+              materialId: material.id,
               batchId: b.id,
               organizationId: dto.organizationId ?? null,
               activationCode: { create: { codeHash: activationCodeHash(r.code), expiresAt } },
@@ -160,7 +207,7 @@ export class AdminService {
             action: 'inventory.batch.create',
             entityType: 'card_batch',
             entityId: b.id,
-            meta: { quantity: dto.quantity, first: serials[0], last: serials[serials.length - 1] },
+            meta: { quantity: dto.quantity, material: material.id, first: serials[0], last: serials[serials.length - 1] },
             ip,
           },
           tx,
@@ -188,6 +235,7 @@ export class AdminService {
     const where: Prisma.CardWhereInput = {};
     if (q.status) where.status = q.status;
     if (q.batchId) where.batchId = q.batchId;
+    if (q.materialId) where.materialId = q.materialId;
     if (q.q) {
       where.OR = [
         { serial: { contains: q.q, mode: 'insensitive' } },
@@ -208,7 +256,7 @@ export class AdminService {
           organization: { select: { id: true, name: true } },
           activeProfile: { select: { slug: true, displayName: true } },
           activationCode: { select: { consumedAt: true, expiresAt: true } },
-          batch: { select: { name: true } },
+          batch: { select: { name: true, materialName: true } },
         },
       }),
       this.prisma.card.count({ where }),
@@ -347,6 +395,11 @@ export class AdminController {
     return this.admin.batches();
   }
 
+  @Get('inventory/stock')
+  stock() {
+    return this.admin.stock();
+  }
+
   @Get('cards')
   listCards(@Query() q: CardsQuery) {
     return this.admin.cards(q);
@@ -402,5 +455,5 @@ export class AdminController {
   }
 }
 
-@Module({ imports: [CardsModule], controllers: [AdminController], providers: [AdminService] })
+@Module({ imports: [CardsModule, OrdersModule], controllers: [AdminController], providers: [AdminService] })
 export class AdminModule {}
