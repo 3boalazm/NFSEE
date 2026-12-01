@@ -26,7 +26,14 @@ async function bootstrap() {
   });
   app.enableShutdownHooks();
 
-  await app.listen(config.port);
-  Logger.log(`NFSEE API listening on http://localhost:${config.port}`, 'Bootstrap');
+  // On Vercel, PORT is provided and listen() is wired to the function runtime.
+  await app.listen(process.env.PORT ?? config.port);
+  Logger.log(`NFSEE API listening on port ${process.env.PORT ?? config.port}`, 'Bootstrap');
 }
-await bootstrap();
+
+// No top-level await: the serverless runtime must be able to finish loading this module
+// while the server starts (matches Vercel's NestJS entrypoint convention).
+bootstrap().catch((err) => {
+  Logger.error(err instanceof Error ? (err.stack ?? err.message) : String(err), 'Bootstrap');
+  process.exit(1);
+});
