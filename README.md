@@ -65,6 +65,27 @@ The smoke test consumes seed activation codes; reset with `npx prisma migrate re
 | `/dashboard/org/{id}` | Business dashboard (team, cards, branding, team contacts & analytics) |
 | `/admin` | Platform admin (inventory batches, card registry, users, orgs, audit logs, privacy requests) |
 
+## Production (Vercel)
+
+| Piece | Where |
+| --- | --- |
+| Web | Vercel project `nfsee-web` (root `apps/web`) → https://nfsee-web.vercel.app |
+| API | Vercel project `nfsee-api` (root `apps/api`, NestJS preset) → https://nfsee-api.vercel.app |
+| Database | Neon Postgres (Vercel Marketplace, Frankfurt), connected to `nfsee-api` |
+| Uploads | Vercel Blob store `nfsee-uploads` (Frankfurt), connected to `nfsee-api` |
+| Email | Resend (`RESEND_API_KEY`, `MAIL_FROM`) |
+| Region | `fra1` for both projects (closest to Egypt, same as the database) |
+
+- Every push to `main` deploys the projects whose folder changed. Pull requests get preview deployments, which are protected by Vercel Authentication.
+- Migrations run automatically during **production** installs (`apps/api/scripts/postinstall.mjs` → `prisma migrate deploy`, using Neon's direct `DATABASE_URL_UNPOOLED`).
+- The first platform admin comes from `PLATFORM_ADMIN_EMAILS` (comma-separated) on `nfsee-api`. Listed emails are promoted when they sign in.
+- `PUBLIC_WEB_URL` on `nfsee-api` is the base of every NFC/QR card URL. **Move to the final custom domain before encoding any chip**, then update this variable and redeploy.
+
+Gotchas we hit, so you don't hit them again:
+- Vercel's function loader can't `require()` ESM. Nest 12 is ESM-only, so CommonJS Nest add-ons (like `@nestjs/throttler`) crash at runtime even though they work locally. `src/common/throttle.ts` replaces the throttler.
+- The API entrypoint must not use top-level `await`, or the function hangs.
+- Region comes from the project's `functionDefaultRegions` setting. `serverlessFunctionRegion` alone was ignored for the NestJS preset.
+
 ## Environment
 
 `apps/api/.env` (see `.env.example`): `DATABASE_URL`, `SHADOW_DATABASE_URL`, `PORT`, `PUBLIC_WEB_URL` (base for NFC/QR URLs — must be the production HTTPS domain before encoding real chips), `APP_SECRET`, `OTP_DEV_LOG`, `RESEND_API_KEY`, `MAIL_FROM`.

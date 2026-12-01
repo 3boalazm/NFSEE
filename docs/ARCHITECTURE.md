@@ -76,7 +76,7 @@ Rate limits (global 300/min; OTP 5/min; claim 10/hour; exchange 5/min; events 60
 
 1. ~~Transactional email~~ **Done (Resend):** OTP codes, invites and new-contact notifications, bilingual, `src/mail/`. Remaining: verify the sending domain in Resend and set `RESEND_API_KEY` / `MAIL_FROM` in production. A per-user preference to mute new-contact emails is a nice-to-have.
 2. **S3-compatible storage** implementation of `StorageService`.
-3. **Production deploy:** Vercel (web) + managed Node host + managed Postgres; set `PUBLIC_WEB_URL` to the final HTTPS domain **before encoding any chip**.
+3. ~~Production deploy~~ **Done (2026-12-01):** both apps on Vercel (fra1), Neon Postgres, Vercel Blob. See README → Production. Remaining: custom domain, then update `PUBLIC_WEB_URL` **before encoding any chip**. Also a shared rate-limit store (Upstash Redis / Vercel Firewall) to replace the per-instance in-memory limiter.
 4. **Data retention job** for analytics events / IP hashes; privacy request fulfilment tooling.
 5. **Hardware batch testing** (NTAG213/215/216) on the device matrix in PRD §10: iPhone generations, Samsung, Pixel, mid-range Android, NFC disabled, weak network, repeated reads.
 6. Performance pass on `/p/{slug}` (LCP < 2.5 s target) and a load test of `/c/{token}`.
