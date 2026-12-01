@@ -60,6 +60,8 @@ export interface AdminOrderDetail extends AdminOrder {
   cards: AdminOrderCard[];
   /** Matching unclaimed stock that could still be allocated to this order. */
   inventoryAvailable: number;
+  /** allocated cards that came from a batch made for this order */
+  dedicatedCards: number;
   allowedTransitions: OrderStatus[];
 }
 

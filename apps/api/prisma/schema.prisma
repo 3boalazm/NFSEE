@@ -288,10 +288,14 @@ model CardBatch {
   materialName Json? // { en, ar }
   quantity     Int
   notes        String?
+  // set when the batch was made for one order (custom print); its cards are reserved to that order
+  orderId      String?
   createdAt    DateTime @default(now())
 
   cards Card[]
+  order CardOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
 
+  @@index([orderId])
   @@map("card_batches")
 }
 
@@ -662,6 +666,7 @@ model CardOrder {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   cards        Card[]
+  batches      CardBatch[]
 
   @@index([userId, createdAt])
   @@index([status, createdAt])

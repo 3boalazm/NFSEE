@@ -1,14 +1,15 @@
 "use client";
 
-import { AlertTriangle, Download } from "lucide-react";
+import { AlertTriangle, Download, Factory } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Badge, Button, ErrorText, Field, Input, Modal, Panel, Textarea } from "@/components/ui";
+import { useEffect, useState } from "react";
+import { Badge, Button, ErrorText, Field, Input, Modal, Panel, Select, Textarea } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api.client";
 import { EmptyRow, TableShell, Td, Th } from "../../_components/Table";
 import {
   type AdminOrderCard,
+  CHIP_TYPES,
   fmtDate,
   humanize,
   nf,
@@ -330,10 +331,165 @@ interface FulfilmentProps {
   cardType: string;
   quantity: number;
   inventoryAvailable: number;
+  dedicatedCards: number;
   cards: AdminOrderCard[];
 }
 
-export function Fulfilment({ id, number, status, cardType, quantity, inventoryAvailable, cards }: FulfilmentProps) {
+interface OrderBatchResult {
+  batch: { id: string; name: string; quantity: number };
+  cards: { serial: string; activationCode: string; nfcUrl: string; qrUrl: string }[];
+}
+
+function csvCell(v: string) {
+  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+function downloadBatchCsv(number: string, r: OrderBatchResult) {
+  const lines = [
+    ["serial", "activation_code", "nfc_url", "qr_url"].join(","),
+    ...r.cards.map((c) => [c.serial, c.activationCode, c.nfcUrl, c.qrUrl].map(csvCell).join(",")),
+  ];
+  const url = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `nfsee-${number.toLowerCase()}-batch.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Production run made only for this order (custom print); its cards are reserved to the order. */
+function OrderBatch({ id, number, remaining, material, canCreate }: { id: string; number: string; remaining: number; material: string; canCreate: boolean }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [chip, setChip] = useState<string>("NTAG215");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<OrderBatchResult | null>(null);
+  const [downloaded, setDownloaded] = useState(false);
+
+  // the activation codes exist only in this tab until downloaded
+  useEffect(() => {
+    if (!result || downloaded) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [result, downloaded]);
+
+  async function create() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<OrderBatchResult>(`/admin/orders/${id}/batch`, { method: "POST", body: { chip, notes: notes.trim() || undefined } });
+      setResult(r);
+      setDownloaded(false);
+      router.refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function close() {
+    if (result && !downloaded && !confirm("The activation codes have not been downloaded and will be lost. Close anyway?")) return;
+    setOpen(false);
+    setResult(null);
+    setNotes("");
+  }
+
+  // Stays mounted after the batch fills the order, so the codes dialog isn't lost on refresh.
+  if (!canCreate && !open) return null;
+
+  return (
+    <>
+      <div className={canCreate ? "space-y-1.5" : "hidden"}>
+        <Button variant="secondary" onClick={() => setOpen(true)}>
+          <Factory className="size-4" /> Make a batch for this order ({nf.format(remaining)})
+        </Button>
+        <p className="max-w-md text-xs text-muted">For custom print (logo, names): new cards made only for this order and reserved to it right away.</p>
+      </div>
+      <Modal open={open} onClose={close} title={result ? "Batch created" : `Make a batch for ${number}`} wide={!!result}>
+        {!result ? (
+          <div className="space-y-4">
+            <p className="text-sm text-muted">
+              Creates {nf.format(remaining)} new {material} card(s) with serials, NFC links and one-time activation codes, reserved to {number}. They never go to general stock; if the
+              order is cancelled they are retired.
+            </p>
+            <Field label="Chip">
+              <Select value={chip} onChange={(e) => setChip(e.target.value)} className="w-full">
+                {CHIP_TYPES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Notes" hint="Optional: print spec, logo file, supplier…">
+              <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={300} />
+            </Field>
+            <ErrorBox>{error}</ErrorBox>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={close} disabled={busy}>
+                Cancel
+              </Button>
+              <Button onClick={create} loading={busy}>
+                Create {nf.format(remaining)} card(s)
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <AlertTriangle className="size-4 shrink-0" />
+              Download the sheet now: the activation codes are shown only once. Print each code on its card&apos;s packaging.
+            </div>
+            <div className="max-h-72 overflow-auto rounded-lg border border-border">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-surface text-left text-xs text-muted">
+                  <tr>
+                    <th className="px-3 py-2">Serial</th>
+                    <th className="px-3 py-2">Activation code</th>
+                    <th className="px-3 py-2">NFC URL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.cards.map((c) => (
+                    <tr key={c.serial} className="border-t border-border">
+                      <td className="px-3 py-1.5 font-mono text-xs">{c.serial}</td>
+                      <td className="px-3 py-1.5 font-mono text-xs">{c.activationCode}</td>
+                      <td className="max-w-[16rem] truncate px-3 py-1.5 font-mono text-xs text-muted">{c.nfcUrl}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                onClick={() => {
+                  downloadBatchCsv(number, result);
+                  setDownloaded(true);
+                }}
+              >
+                <Download className="size-4" /> Download sheet with codes
+              </Button>
+              <Button variant="secondary" onClick={close}>
+                {downloaded ? "Done" : "Close"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+export function Fulfilment({ id, number, status, cardType, quantity, inventoryAvailable, dedicatedCards, cards }: FulfilmentProps) {
   const { busy, error, setError, run } = useRunner();
   const [serials, setSerials] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
@@ -409,15 +565,23 @@ export function Fulfilment({ id, number, status, cardType, quantity, inventoryAv
         {lowStock && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <AlertTriangle className="size-4 shrink-0" />
-            Not enough {cardType} stock: {nf.format(remaining)} needed, {nf.format(inventoryAvailable)} available.
+            Not enough {cardType} stock: {nf.format(remaining)} needed, {nf.format(inventoryAvailable)} available. Make a batch for this order below, or
             <Link href="/admin/inventory" className="font-medium underline">
-              Create a batch →
+              add general stock →
             </Link>
           </div>
         )}
 
         {status === "PENDING" && remaining > 0 && (
           <p className="text-sm text-muted">Confirm the order to start allocating cards.</p>
+        )}
+
+        <OrderBatch id={id} number={number} remaining={remaining} material={cardType} canCreate={canAllocate} />
+
+        {dedicatedCards > 0 && (
+          <p className="text-sm text-muted">
+            {nf.format(dedicatedCards)} of the allocated cards were made for this order. They can&apos;t be released to general stock and are retired if the order is cancelled.
+          </p>
         )}
 
         {canAllocate && (

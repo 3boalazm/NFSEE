@@ -18,6 +18,7 @@ interface Batch {
   quantity: number;
   notes: string | null;
   createdAt: string;
+  order: { id: string; number: string } | null;
   _count: { cards: number };
 }
 
@@ -107,6 +108,11 @@ export default async function InventoryPage() {
               <tr key={b.id} className="hover:bg-black/[0.015]">
                 <Td>
                   <div className="font-medium">{b.name}</div>
+                  {b.order && (
+                    <Link href={`/admin/orders/${b.order.id}`} className="mt-0.5 inline-block text-xs font-medium text-amber-800 hover:underline">
+                      Made for {b.order.number} →
+                    </Link>
+                  )}
                   {b.notes && (
                     <div className="mt-0.5 max-w-xs truncate text-xs text-muted" title={b.notes}>
                       {b.notes}

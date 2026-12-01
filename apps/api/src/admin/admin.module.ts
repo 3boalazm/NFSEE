@@ -50,6 +50,11 @@ class CreateBatchDto {
   @IsOptional() @IsString() organizationId?: string;
 }
 
+class OrderBatchDto {
+  @IsOptional() @IsEnum(ChipType) chip?: ChipType;
+  @IsOptional() @IsString() @MaxLength(300) notes?: string;
+}
+
 class CardsQuery extends PageQuery {
   @IsOptional() @IsString() @MaxLength(60) q?: string;
   @IsOptional() @IsEnum(CardStatus) status?: CardStatus;
@@ -160,15 +165,54 @@ export class AdminService {
    * Creates inventory for a production run. Activation codes are returned ONCE
    * (for printing on packaging) and only their HMAC is stored.
    */
-  async createBatch(user: AuthUser, dto: CreateBatchDto, ip?: string) {
+  /**
+   * Production run made for one order (e.g. custom print with the company logo): same material
+   * as the order, exactly the cards still missing, reserved to that order right away so
+   * auto-allocation can never hand them to another customer.
+   */
+  async createBatchForOrder(user: AuthUser, orderId: string, dto: OrderBatchDto, ip?: string) {
+    const o = await this.prisma.cardOrder.findUnique({ where: { id: orderId }, include: { _count: { select: { cards: true } } } });
+    if (!o) throw new NotFoundException('Order not found');
+    if (!['CONFIRMED', 'IN_PRODUCTION'].includes(o.status)) {
+      throw new BadRequestException('Make the batch after confirming the order and before shipping');
+    }
+    const missing = o.quantity - o._count.cards;
+    if (missing <= 0) throw new BadRequestException('All cards are already allocated');
+    const name = (o.materialName as { en?: string; ar?: string } | null) ?? {};
+    const materialId = o.materialId ?? LEGACY_MATERIAL[o.cardType] ?? 'pvc';
+    return this.createBatch(
+      user,
+      {
+        name: `${o.number}${name.en || name.ar ? ` · ${name.en || name.ar}` : ''}`,
+        quantity: missing,
+        chip: dto.chip,
+        notes: dto.notes,
+        organizationId: o.organizationId ?? undefined,
+        materialId,
+      },
+      ip,
+      { orderId: o.id, material: { id: materialId, nameEn: name.en ?? materialId, nameAr: name.ar ?? name.en ?? materialId } },
+    );
+  }
+
+  async createBatch(
+    user: AuthUser,
+    dto: CreateBatchDto,
+    ip?: string,
+    forOrder?: { orderId: string; material: { id: string; nameEn: string; nameAr: string } },
+  ) {
     if (dto.organizationId) {
       const org = await this.prisma.organization.findUnique({ where: { id: dto.organizationId } });
       if (!org) throw new NotFoundException('Organization not found');
     }
-    const settings = await this.orderSettings.get();
-    const materialId = dto.materialId ?? (dto.type ? LEGACY_MATERIAL[dto.type] : settings.materials[0]?.id);
-    const material = settings.materials.find((m) => m.id === materialId);
+    let material = forOrder?.material;
+    if (!material) {
+      const settings = await this.orderSettings.get();
+      const materialId = dto.materialId ?? (dto.type ? LEGACY_MATERIAL[dto.type] : settings.materials[0]?.id);
+      material = settings.materials.find((m) => m.id === materialId);
+    }
     if (!material) throw new BadRequestException('Choose a material from Settings');
+    const mat = material;
     const serials = await this.nextSerials(dto.quantity);
     const expiresAt = new Date(Date.now() + config.activationCodeTtlDays * 24 * 60 * 60 * 1000);
     const rows = serials.map((serial) => ({ serial, token: newCardToken(), code: newActivationCode() }));
@@ -181,9 +225,10 @@ export class AdminService {
             quantity: dto.quantity,
             chipType: dto.chip ?? 'NTAG215',
             cardType: dto.type ?? 'PVC_STANDARD',
-            materialId: material.id,
-            materialName: { en: material.nameEn || material.nameAr, ar: material.nameAr || material.nameEn },
+            materialId: mat.id,
+            materialName: { en: mat.nameEn || mat.nameAr, ar: mat.nameAr || mat.nameEn },
             notes: dto.notes,
+            orderId: forOrder?.orderId ?? null,
           },
         });
         for (const r of rows) {
@@ -193,8 +238,9 @@ export class AdminService {
               token: r.token,
               chip: b.chipType,
               type: b.cardType,
-              materialId: material.id,
+              materialId: mat.id,
               batchId: b.id,
+              orderId: forOrder?.orderId ?? null,
               organizationId: dto.organizationId ?? null,
               activationCode: { create: { codeHash: activationCodeHash(r.code), expiresAt } },
             },
@@ -204,10 +250,10 @@ export class AdminService {
           {
             actorUserId: user.id,
             organizationId: dto.organizationId,
-            action: 'inventory.batch.create',
+            action: forOrder ? 'order.batch.create' : 'inventory.batch.create',
             entityType: 'card_batch',
             entityId: b.id,
-            meta: { quantity: dto.quantity, material: material.id, first: serials[0], last: serials[serials.length - 1] },
+            meta: { quantity: dto.quantity, material: mat.id, orderId: forOrder?.orderId ?? null, first: serials[0], last: serials[serials.length - 1] },
             ip,
           },
           tx,
@@ -227,7 +273,7 @@ export class AdminService {
   batches() {
     return this.prisma.cardBatch.findMany({
       orderBy: { createdAt: 'desc' },
-      include: { _count: { select: { cards: true } } },
+      include: { _count: { select: { cards: true } }, order: { select: { id: true, number: true } } },
     });
   }
 
@@ -393,6 +439,11 @@ export class AdminController {
   @Get('card-batches')
   batches() {
     return this.admin.batches();
+  }
+
+  @Post('orders/:id/batch')
+  createBatchForOrder(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: OrderBatchDto, @Req() req: AppRequest) {
+    return this.admin.createBatchForOrder(user, id, dto, clientIp(req));
   }
 
   @Get('inventory/stock')

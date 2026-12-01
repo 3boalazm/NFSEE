@@ -380,6 +380,7 @@ export class OrdersService {
       ...this.present(o, await this.settings.get()),
       cards: o.cards.map(({ token, ...c }) => ({ ...c, ...cardUrls(token) })),
       inventoryAvailable: available,
+      dedicatedCards: await this.prisma.card.count({ where: { orderId: o.id, batch: { orderId: o.id } } }),
       allowedTransitions: TRANSITIONS[o.status],
     };
   }
@@ -441,6 +442,8 @@ export class OrdersService {
     const o = await this.prisma.cardOrder.findUnique({ where: { id } });
     if (!o) throw new NotFoundException();
     if (!['CONFIRMED', 'IN_PRODUCTION', 'CANCELLED'].includes(o.status)) throw new BadRequestException('Cards can no longer be released');
+    const dedicated = await this.prisma.card.count({ where: { id: cardId, orderId: id, batch: { orderId: id } } });
+    if (dedicated) throw new BadRequestException('This card was made for this order and cannot go back to general stock');
     const r = await this.prisma.card.updateMany({
       where: { id: cardId, orderId: id, status: 'UNASSIGNED' },
       data: { orderId: null, ...(o.organizationId ? { organizationId: null } : {}) },
@@ -492,7 +495,12 @@ export class OrdersService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (statusChanged && dto.status === 'CANCELLED') {
-        // put allocated, never-claimed cards back into stock
+        // Cards made specially for this order (custom print) can't go to anyone else: retire them.
+        await tx.card.updateMany({
+          where: { orderId: o.id, status: 'UNASSIGNED', batch: { orderId: o.id } },
+          data: { status: 'RETIRED' },
+        });
+        // Cards taken from general stock go back to it.
         await tx.card.updateMany({
           where: { orderId: o.id, status: 'UNASSIGNED' },
           data: { orderId: null, ...(o.organizationId ? { organizationId: null } : {}) },

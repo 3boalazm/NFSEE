@@ -290,6 +290,24 @@ const restore = { ...original.body, materials: [...original.body.materials, { ..
 check('settings restored (wood turned off, kept for its stock)', (await call('PUT', '/admin/settings/orders', { token: admin, body: restore })).status === 200);
 
 
+
+console.log('Batch made for one order');
+const custom = await call('POST', '/orders', { token: demo, body: { ...orderBody, quantity: 3 }, headers: { 'x-forwarded-for': '10.25.0.1' } });
+check('batch for an unconfirmed order is refused', (await call('POST', `/admin/orders/${custom.body.id}/batch`, { token: admin, body: {} })).status === 400);
+await call('PATCH', `/admin/orders/${custom.body.id}`, { token: admin, body: { status: 'CONFIRMED' } });
+check('non-admin cannot make a batch', (await call('POST', `/admin/orders/${custom.body.id}/batch`, { token: demo, body: {} })).status === 403);
+const ob = await call('POST', `/admin/orders/${custom.body.id}/batch`, { token: admin, body: { chip: 'NTAG216', notes: 'Acme logo' } });
+check('batch for the order creates exactly the missing cards with codes', ob.status === 201 && ob.body.cards.length === 3 && ob.body.cards.every((c) => c.activationCode && c.nfcUrl) && ob.body.batch.orderId === custom.body.id, ob.body);
+const customDetail = await call('GET', `/admin/orders/${custom.body.id}`, { token: admin });
+check('its cards are reserved to the order', customDetail.body.cards.length === 3 && customDetail.body.dedicatedCards === 3, customDetail.body);
+check('a second batch is refused once all cards are allocated', (await call('POST', `/admin/orders/${custom.body.id}/batch`, { token: admin, body: {} })).status === 400);
+check('batch list shows which order it was made for', (await call('GET', '/admin/card-batches', { token: admin })).body.some((b) => b.id === ob.body.batch.id && b.order?.number === custom.body.number));
+check('a card made for the order cannot be released to general stock', (await call('POST', `/admin/orders/${custom.body.id}/cards/${customDetail.body.cards[0].id}/release`, { token: admin })).status === 400);
+await call('PATCH', `/admin/orders/${custom.body.id}`, { token: admin, body: { status: 'CANCELLED' } });
+const retired = await call('GET', `/admin/cards?batchId=${ob.body.batch.id}&status=RETIRED`, { token: admin });
+check('cancelling the order retires its custom cards instead of restocking them', retired.body.total === 3, retired.body);
+check('a retired custom card cannot be activated', (await call('POST', '/cards/claim', { token: sara, body: { code: ob.body.cards[0].activationCode } })).status === 400);
+
 console.log('Arabic error messages');
 const arCookie = { cookie: 'nfsee_locale=ar' };
 const badCodeAr = await call('POST', '/auth/verify-otp', { body: { email: 'demo@nfsee.test', code: '000000' }, headers: arCookie });
