@@ -42,7 +42,7 @@ function OrderRows({ orders }: { orders: Order[] }) {
               </div>
               <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
                 <span>
-                  {formatNumber(o.quantity, locale)} × {t.orders.cardTypes[o.cardType]}
+                  {formatNumber(o.quantity, locale)} × {o.materialName?.[locale] || t.orders.cardTypes[o.cardType]}
                 </span>
                 <span>{formatDate(o.createdAt, locale)}</span>
                 {o.organization && <span className="truncate">{o.organization.name}</span>}

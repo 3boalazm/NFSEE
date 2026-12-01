@@ -9,15 +9,25 @@ import { PrismaService } from '../prisma/prisma.service.js';
  * Orders keep a copy of the prices they were placed at, so changes never touch existing orders.
  */
 
+/** Inventory stock a material's cards are taken from (CardBatch.cardType). */
 export const ORDERABLE_TYPES = ['PVC_STANDARD', 'METAL'] as const;
 export const PAYMENT_METHODS = ['CASH_ON_DELIVERY', 'INSTAPAY', 'BANK_TRANSFER'] as const;
 export type OrderableType = (typeof ORDERABLE_TYPES)[number];
 export type SettingsPaymentMethod = (typeof PAYMENT_METHODS)[number];
 
-export interface CardTypeSetting {
-  enabled: boolean;
+/** A card material customers can pick (PVC, metal, wood, ...). */
+export interface Material {
+  /** stable id, a-z 0-9 and dashes */
+  id: string;
+  nameEn: string;
+  nameAr: string;
   /** piastres */
   unitPrice: number;
+  /** optional photo shown in the order form */
+  imageUrl: string | null;
+  enabled: boolean;
+  /** which inventory stock auto-allocation takes cards from */
+  inventoryType: OrderableType;
 }
 
 export interface PaymentMethodSetting {
@@ -29,7 +39,7 @@ export interface PaymentMethodSetting {
 
 export interface OrderSettings {
   currency: 'EGP';
-  cardTypes: Record<OrderableType, CardTypeSetting>;
+  materials: Material[];
   /** piastres, per order */
   shipping: number;
   /** Orders with at least this many cards ship free. null = never. */
@@ -40,10 +50,10 @@ export interface OrderSettings {
 
 export const DEFAULT_ORDER_SETTINGS: OrderSettings = {
   currency: 'EGP',
-  cardTypes: {
-    PVC_STANDARD: { enabled: true, unitPrice: 35_000 },
-    METAL: { enabled: true, unitPrice: 120_000 },
-  },
+  materials: [
+    { id: 'pvc', nameEn: 'PVC card', nameAr: 'كارت PVC', unitPrice: 35_000, imageUrl: null, enabled: true, inventoryType: 'PVC_STANDARD' },
+    { id: 'metal', nameEn: 'Metal card', nameAr: 'كارت معدن', unitPrice: 120_000, imageUrl: null, enabled: true, inventoryType: 'METAL' },
+  ],
   shipping: 7_000,
   freeShippingFromQty: null,
   maxQuantity: 500,
@@ -56,6 +66,7 @@ export const DEFAULT_ORDER_SETTINGS: OrderSettings = {
 
 const MAX_PRICE = 10_000_000; // 100,000 EGP
 const MAX_TEXT = 1000;
+const MAX_MATERIALS = 20;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -81,13 +92,20 @@ function text(v: unknown, field: string, errors: string[]): string {
 export function mergeOrderSettings(stored: unknown): OrderSettings {
   const s = isObj(stored) ? stored : {};
   const d = DEFAULT_ORDER_SETTINGS;
-  const ct = isObj(s['cardTypes']) ? s['cardTypes'] : {};
   const pm = isObj(s['paymentMethods']) ? s['paymentMethods'] : {};
+  let materials: Material[];
+  if (Array.isArray(s['materials'])) {
+    materials = (s['materials'] as unknown[]).filter(isObj).map((m) => ({ ...d.materials[0]!, ...(m as Partial<Material>) }));
+  } else if (isObj(s['cardTypes'])) {
+    // settings saved before materials existed: { cardTypes: { PVC_STANDARD: {enabled, unitPrice}, METAL: {...} } }
+    const ct = s['cardTypes'];
+    materials = d.materials.map((m) => ({ ...m, ...(isObj(ct[m.inventoryType]) ? (ct[m.inventoryType] as Partial<Material>) : {}) }));
+  } else {
+    materials = d.materials.map((m) => ({ ...m }));
+  }
   return {
     currency: 'EGP',
-    cardTypes: Object.fromEntries(
-      ORDERABLE_TYPES.map((t) => [t, { ...d.cardTypes[t], ...(isObj(ct[t]) ? (ct[t] as Partial<CardTypeSetting>) : {}) }]),
-    ) as OrderSettings['cardTypes'],
+    materials,
     shipping: typeof s['shipping'] === 'number' ? s['shipping'] : d.shipping,
     freeShippingFromQty:
       s['freeShippingFromQty'] === null || typeof s['freeShippingFromQty'] === 'number'
@@ -104,16 +122,42 @@ export function mergeOrderSettings(stored: unknown): OrderSettings {
 export function validateOrderSettings(input: unknown): OrderSettings {
   if (!isObj(input)) throw new BadRequestException('Settings must be an object');
   const errors: string[] = [];
-  const ct = isObj(input['cardTypes']) ? input['cardTypes'] : {};
   const pm = isObj(input['paymentMethods']) ? input['paymentMethods'] : {};
 
-  const cardTypes = {} as OrderSettings['cardTypes'];
-  for (const t of ORDERABLE_TYPES) {
-    const v = isObj(ct[t]) ? ct[t] : {};
+  const rawMaterials = Array.isArray(input['materials']) ? (input['materials'] as unknown[]) : [];
+  if (rawMaterials.length > MAX_MATERIALS) errors.push(`Up to ${MAX_MATERIALS} materials`);
+  const seen = new Set<string>();
+  const materials: Material[] = rawMaterials.slice(0, MAX_MATERIALS).map((raw, i) => {
+    const v = isObj(raw) ? raw : {};
+    const nameEn = text(v['nameEn'], `Material ${i + 1} English name`, errors).slice(0, 60);
+    const nameAr = text(v['nameAr'], `Material ${i + 1} Arabic name`, errors).slice(0, 60);
+    const label = nameEn || nameAr || `Material ${i + 1}`;
+    if (!nameEn && !nameAr) errors.push(`Material ${i + 1}: add a name`);
+    const id = typeof v['id'] === 'string' ? v['id'] : '';
+    if (!/^[a-z0-9-]{1,40}$/.test(id)) errors.push(`${label}: invalid id`);
+    else if (seen.has(id)) errors.push(`${label}: duplicate id`);
+    seen.add(id);
     const enabled = v['enabled'] === true;
-    cardTypes[t] = { enabled, unitPrice: money(v['unitPrice'], `${t} price`, errors, !enabled) };
-  }
-  if (!ORDERABLE_TYPES.some((t) => cardTypes[t].enabled)) errors.push('Enable at least one card type');
+    const img = v['imageUrl'];
+    let imageUrl: string | null = null;
+    if (img !== null && img !== undefined && img !== '') {
+      if (typeof img !== 'string' || img.length > 500 || !(/^https:\/\//.test(img) || /^\/api\/uploads\/[\w.-]+$/.test(img))) {
+        errors.push(`${label}: image must be an uploaded image`);
+      } else imageUrl = img;
+    }
+    const inv = v['inventoryType'];
+    if (!ORDERABLE_TYPES.includes(inv as OrderableType)) errors.push(`${label}: choose the inventory stock`);
+    return {
+      id,
+      nameEn,
+      nameAr,
+      unitPrice: money(v['unitPrice'], `${label} price`, errors, !enabled),
+      imageUrl,
+      enabled,
+      inventoryType: (ORDERABLE_TYPES.includes(inv as OrderableType) ? inv : 'PVC_STANDARD') as OrderableType,
+    };
+  });
+  if (!materials.some((m) => m.enabled)) errors.push('Enable at least one material');
 
   const shipping = money(input['shipping'], 'Shipping', errors);
   const fs = input['freeShippingFromQty'];
@@ -141,12 +185,20 @@ export function validateOrderSettings(input: unknown): OrderSettings {
   if (!PAYMENT_METHODS.some((m) => paymentMethods[m].enabled)) errors.push('Enable at least one payment method');
 
   if (errors.length) throw new BadRequestException(errors);
-  return { currency: 'EGP', cardTypes, shipping, freeShippingFromQty, maxQuantity: mq as number, paymentMethods };
+  return { currency: 'EGP', materials, shipping, freeShippingFromQty, maxQuantity: mq as number, paymentMethods };
 }
 
-export function quote(settings: OrderSettings, cardType: string, quantity: number) {
-  const t = settings.cardTypes[cardType as OrderableType];
-  if (!t?.enabled) throw new BadRequestException('This card type is not available to order');
+/** The enabled material for an order: by id, or (older clients) the first one using that inventory stock. */
+export function findMaterial(settings: OrderSettings, materialId?: string, cardType?: string): Material {
+  const m = materialId
+    ? settings.materials.find((x) => x.id === materialId)
+    : settings.materials.find((x) => x.enabled && x.inventoryType === cardType);
+  if (!m?.enabled) throw new BadRequestException('This material is not available to order');
+  return m;
+}
+
+export function quote(settings: OrderSettings, material: Material, quantity: number) {
+  const t = material;
   if (quantity > settings.maxQuantity) throw new BadRequestException(`You can order up to ${settings.maxQuantity} cards at once`);
   const shipping = settings.freeShippingFromQty !== null && quantity >= settings.freeShippingFromQty ? 0 : settings.shipping;
   return { unitPrice: t.unitPrice, shipping, total: t.unitPrice * quantity + shipping, currency: settings.currency };

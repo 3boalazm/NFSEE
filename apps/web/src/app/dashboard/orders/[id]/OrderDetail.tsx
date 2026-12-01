@@ -92,7 +92,7 @@ export function OrderDetail({ initial }: { initial: Order }) {
         <div className="space-y-6">
           <Panel title={t.orders.summary}>
             <dl className="space-y-2.5 text-sm">
-              <Row label={t.orders.cardType}>{t.orders.cardTypes[order.cardType]}</Row>
+              <Row label={t.orders.cardType}>{order.materialName?.[locale] || t.orders.cardTypes[order.cardType]}</Row>
               <Row label={t.orders.quantity}>{formatNumber(order.quantity, locale)}</Row>
               <Row label={`${t.orders.subtotal} (${formatNumber(order.quantity, locale)} × ${money(order.unitPrice)})`}>
                 {money(order.unitPrice * order.quantity)}

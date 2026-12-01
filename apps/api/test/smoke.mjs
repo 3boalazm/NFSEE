@@ -211,10 +211,11 @@ check('contact is gone from the owner CRM', (await call('GET', `/contacts?q=${en
 
 console.log('Card orders');
 const catalog = await call('GET', '/orders/catalog', { token: demo });
-check('catalog has prices and cash on delivery', catalog.body.cardTypes?.length >= 1 && catalog.body.paymentMethods.some((m) => m.method === 'CASH_ON_DELIVERY'), catalog.body);
-const orderBody = { cardType: 'PVC_STANDARD', quantity: 2, paymentMethod: 'CASH_ON_DELIVERY', shipName: 'Demo User', shipPhone: '01012345678', shipCity: 'Cairo', shipAddress: '1 Tahrir Square, Downtown' };
+check('catalog has prices and cash on delivery', catalog.body.materials?.length >= 1 && catalog.body.paymentMethods.some((m) => m.method === 'CASH_ON_DELIVERY'), catalog.body);
+const orderBody = { materialId: catalog.body.materials[0].id, quantity: 2, paymentMethod: 'CASH_ON_DELIVERY', shipName: 'Demo User', shipPhone: '01012345678', shipCity: 'Cairo', shipAddress: '1 Tahrir Square, Downtown' };
 const order = await call('POST', '/orders', { token: demo, body: orderBody });
-check('customer places an order', order.status === 201 && order.body.number?.startsWith('ORD-') && order.body.total === catalog.body.cardTypes[0].unitPrice * 2 + catalog.body.shipping, order.body);
+check('customer places an order', order.status === 201 && order.body.number?.startsWith('ORD-') && order.body.total === catalog.body.materials[0].unitPrice * 2 + catalog.body.shipping && order.body.materialName?.en, order.body);
+check('older clients can still order by card type', (await call('POST', '/orders', { token: demo, body: { ...orderBody, materialId: undefined, cardType: 'PVC_STANDARD' }, headers: { 'x-forwarded-for': '10.21.0.1' } })).status === 201);
 check('order phone normalized', order.body.shipPhone === '+201012345678');
 check('unavailable payment method rejected', (await call('POST', '/orders', { token: demo, body: { ...orderBody, paymentMethod: 'ONLINE' } })).status === 400);
 const sMe = await call('GET', '/me', { token: sara });
@@ -243,7 +244,7 @@ check('customer order view hides the admin note', !('adminNote' in order.body) &
 
 console.log('Order settings (admin)');
 const original = await call('GET', '/admin/settings/orders', { token: admin });
-check('admin reads order settings', original.status === 200 && original.body.cardTypes?.PVC_STANDARD?.unitPrice > 0, original.body);
+check('admin reads order settings', original.status === 200 && original.body.materials?.length >= 1, original.body);
 check('non-admin cannot read settings', (await call('GET', '/admin/settings/orders', { token: demo })).status === 403);
 const badSettings = await call('PUT', '/admin/settings/orders', {
   token: admin,
@@ -252,19 +253,39 @@ const badSettings = await call('PUT', '/admin/settings/orders', {
 check('enabling InstaPay without details is rejected', badSettings.status === 400 && JSON.stringify(badSettings.body.message).includes('InstaPay'), badSettings.body);
 const changed = {
   ...original.body,
-  cardTypes: { PVC_STANDARD: { enabled: true, unitPrice: 41000 }, METAL: { enabled: false, unitPrice: original.body.cardTypes.METAL.unitPrice } },
+  materials: [
+    ...original.body.materials.map((m) => (m.id === orderBody.materialId ? { ...m, unitPrice: 41000 } : { ...m, enabled: false })),
+    { id: 'smoke-wood', nameEn: 'Wood', nameAr: 'خشب', unitPrice: 55000, imageUrl: 'https://example.public.blob.vercel-storage.com/images/wood.webp', enabled: true, inventoryType: 'PVC_STANDARD' },
+  ],
   freeShippingFromQty: 3,
   paymentMethods: { ...original.body.paymentMethods, INSTAPAY: { enabled: true, instructionsEn: 'Send to test@instapay', instructionsAr: '' } },
 };
 check('admin saves new prices and methods', (await call('PUT', '/admin/settings/orders', { token: admin, body: changed })).status === 200);
 const cat2 = await call('GET', '/orders/catalog', { token: demo });
-check('catalog reflects the new settings', cat2.body.cardTypes.length === 1 && cat2.body.cardTypes[0].unitPrice === 41000 && cat2.body.paymentMethods.some((m) => m.method === 'INSTAPAY' && m.instructions === 'Send to test@instapay'), cat2.body);
-check('disabled card type cannot be ordered', (await call('POST', '/orders', { token: demo, body: { ...orderBody, cardType: 'METAL' }, headers: { 'x-forwarded-for': '10.20.0.1' } })).status === 400);
+check('catalog reflects the new settings', cat2.body.materials.length === 2 && cat2.body.materials[0].unitPrice === 41000 && cat2.body.materials[1].imageUrl?.includes('wood.webp') && cat2.body.paymentMethods.some((m) => m.method === 'INSTAPAY' && m.instructions === 'Send to test@instapay'), cat2.body);
+const disabledId = original.body.materials.find((m) => m.id !== orderBody.materialId)?.id;
+const wood = await call('POST', '/orders', { token: demo, body: { ...orderBody, materialId: 'smoke-wood' }, headers: { 'x-forwarded-for': '10.22.0.1' } });
+check('a new material can be ordered and is copied onto the order', wood.status === 201 && wood.body.materialName?.en === 'Wood' && wood.body.unitPrice === 55000, wood.body);
+check('disabled material cannot be ordered', (await call('POST', '/orders', { token: demo, body: { ...orderBody, materialId: disabledId }, headers: { 'x-forwarded-for': '10.20.0.1' } })).status === 400);
 const freeShip = await call('POST', '/orders', { token: demo, body: { ...orderBody, quantity: 3, paymentMethod: 'INSTAPAY' }, headers: { 'x-forwarded-for': '10.20.0.1' } });
 check('new order uses new price, free shipping and InstaPay instructions', freeShip.status === 201 && freeShip.body.unitPrice === 41000 && freeShip.body.shipping === 0 && freeShip.body.paymentInstructions?.includes('test@instapay'), freeShip.body);
 check('existing orders keep their original price', (await call('GET', `/orders/${order.body.id}`, { token: demo })).body.unitPrice === order.body.unitPrice);
 await call('POST', `/orders/${freeShip.body.id}/cancel`, { token: demo });
 check('settings restored', (await call('PUT', '/admin/settings/orders', { token: admin, body: original.body })).status === 200);
+
+
+console.log('Arabic error messages');
+const arCookie = { cookie: 'nfsee_locale=ar' };
+const badCodeAr = await call('POST', '/auth/verify-otp', { body: { email: 'demo@nfsee.test', code: '000000' }, headers: arCookie });
+check('sign-in error in Arabic for Arabic visitors', /[؀-ۿ]/.test(String(badCodeAr.body.message)), badCodeAr.body);
+const badOrderAr = await call('POST', '/orders', { token: demo, body: { ...orderBody, shipName: 'A', shipAddress: 'x' }, headers: { ...arCookie, 'x-forwarded-for': '10.23.0.1' } });
+check('validation errors in Arabic', badOrderAr.status === 400 && badOrderAr.body.message.some((m) => m.startsWith('اسم المستلم')), badOrderAr.body);
+const notFoundAr = await call('GET', '/orders/does-not-exist', { token: demo, headers: { 'accept-language': 'ar-EG,ar;q=0.9' } });
+check('Accept-Language ar also works', notFoundAr.status === 404 && /[؀-ۿ]/.test(notFoundAr.body.message), notFoundAr.body);
+const badOrderEn = await call('POST', '/orders', { token: demo, body: { ...orderBody, shipName: 'A' }, headers: { cookie: 'nfsee_locale=en', 'x-forwarded-for': '10.23.0.2' } });
+check('English stays English', badOrderEn.body.message.some((m) => m.startsWith('shipName')), badOrderEn.body);
+const adminAr = await call('PUT', '/admin/settings/orders', { token: admin, body: {}, headers: arCookie });
+check('admin console errors stay English', adminAr.status === 400 && !/[؀-ۿ]/.test(JSON.stringify(adminAr.body.message)), adminAr.body);
 
 console.log('Error monitoring');
 const rep = await call('POST', '/public/errors', { body: { source: 'web', message: `Smoke error ${stamp % 7}`, route: '/p/x' } });

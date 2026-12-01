@@ -55,11 +55,15 @@ IPs are stored only as HMAC hashes on exchanges.
 
 ## 3b. Card orders
 
-`CardOrder`: `PENDING → CONFIRMED → IN_PRODUCTION → SHIPPED → DELIVERED`, cancel allowed until shipped (the customer can cancel only while `PENDING`). Prices, shipping (optional free-shipping threshold), the per-order limit and the enabled payment methods with bilingual payment details are platform settings edited in `/admin/settings` (`app_settings` row `orders`, validated server-side, audited); each order stores the prices it was placed at. Payment is cash on delivery, InstaPay or bank transfer, confirmed by an admin (`paymentStatus`); delivered COD orders are marked paid. `ONLINE` is reserved for a card gateway. Admins allocate unclaimed inventory of the ordered type to the order (`Card.orderId`; org orders also set `organizationId`), download the encoding sheet, and can't ship until every card is allocated. Cancelling returns never-claimed cards to stock. The customer still activates each card with the one-time code from its packaging, so an intercepted parcel is useless without the code.
+`CardOrder`: `PENDING → CONFIRMED → IN_PRODUCTION → SHIPPED → DELIVERED`, cancel allowed until shipped (the customer can cancel only while `PENDING`). Materials (bilingual name, price, optional photo, on/off, inventory stock used for auto-allocation), shipping (optional free-shipping threshold), the per-order limit and the enabled payment methods with bilingual payment details are platform settings edited in `/admin/settings` (`app_settings` row `orders`, validated server-side, audited); each order stores the material (id, name, photo) and prices it was placed at. Payment is cash on delivery, InstaPay or bank transfer, confirmed by an admin (`paymentStatus`); delivered COD orders are marked paid. `ONLINE` is reserved for a card gateway. Admins allocate unclaimed inventory of the ordered type to the order (`Card.orderId`; org orders also set `organizationId`), download the encoding sheet, and can't ship until every card is allocated. Cancelling returns never-claimed cards to stock. The customer still activates each card with the one-time code from its packaging, so an intercepted parcel is useless without the code.
 
 ## 3c. Privacy requests
 
 Filing a request emails a confirmation link (7 days, single use); nothing is actionable until the requester confirms they own the email. Admins preview every matching contact across all accounts, then fulfil: deletion hard-deletes the contacts, redacts exchange payloads and IP data, keeps consent proof without identifiers, notifies the owners and emails the requester. Correction requests notify the owners with the requester's message. Everything is audited.
+
+## 3d. Error messages in Arabic
+
+The global exception filter translates `message` (string or array) for customer-facing endpoints using the visitor's language: `nfsee_locale` cookie, else `Accept-Language`. Exact messages and patterns (including class-validator defaults with Arabic field names) are in `src/common/error-i18n.ts`; unknown messages fall back to English. `/admin/*` and `/cron/*` stay English.
 
 ## 4. Security controls in place
 

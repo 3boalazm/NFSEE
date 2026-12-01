@@ -43,6 +43,7 @@ import { config } from '../config.js';
 import { CardsModule, cardUrls } from '../cards/cards.module.js';
 import {
   instructionsFor,
+  findMaterial,
   ORDERABLE_TYPES,
   type OrderSettings,
   OrderSettingsService,
@@ -63,8 +64,13 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 
 class CreateOrderDto {
-  @IsIn(ORDERABLE_TYPES)
-  cardType: (typeof ORDERABLE_TYPES)[number];
+  /** Material id from GET /orders/catalog. */
+  @IsOptional() @IsString() @MaxLength(40)
+  materialId?: string;
+
+  /** Older clients: picks the first enabled material using this inventory stock. */
+  @IsOptional() @IsIn(ORDERABLE_TYPES)
+  cardType?: (typeof ORDERABLE_TYPES)[number];
 
   // the configurable limit is enforced by quote()
   @Type(() => Number) @IsInt() @Min(1) @Max(1000)
@@ -140,6 +146,12 @@ ${details}
 Put order number ${order.number} in the transfer note.`;
 }
 
+/** Language picked in the web app (cookie forwarded on every call), if any. */
+function uiLocale(req: AppRequest): 'en' | 'ar' | undefined {
+  const c = req.cookies?.['nfsee_locale'];
+  return c === 'ar' || c === 'en' ? c : undefined;
+}
+
 const ORDER_INCLUDE = {
   user: { select: { id: true, email: true, name: true, locale: true } },
   organization: { select: { id: true, name: true } },
@@ -157,19 +169,30 @@ export class OrdersService {
     private readonly settings: OrderSettingsService,
   ) {}
 
-  private async localeOf(userId: string): Promise<'en' | 'ar'> {
+  /** The language the viewer is using now (UI cookie), else their saved account language. */
+  private async localeOf(userId: string, viewer?: 'en' | 'ar'): Promise<'en' | 'ar'> {
+    if (viewer) return viewer;
     const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { locale: true } });
     return u?.locale ?? 'en';
   }
 
-  async catalog(user: AuthUser) {
-    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id)]);
+  async catalog(user: AuthUser, viewer?: 'en' | 'ar') {
+    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id, viewer)]);
     return {
       currency: settings.currency,
       shipping: settings.shipping,
       freeShippingFromQty: settings.freeShippingFromQty,
       maxQuantity: settings.maxQuantity,
-      cardTypes: ORDERABLE_TYPES.filter((t) => settings.cardTypes[t].enabled).map((t) => ({ type: t, unitPrice: settings.cardTypes[t].unitPrice })),
+      materials: settings.materials
+        .filter((m) => m.enabled)
+        .map((m) => ({
+          id: m.id,
+          name: (locale === 'ar' ? m.nameAr || m.nameEn : m.nameEn || m.nameAr) || m.id,
+          nameEn: m.nameEn || m.nameAr,
+          nameAr: m.nameAr || m.nameEn,
+          unitPrice: m.unitPrice,
+          imageUrl: m.imageUrl,
+        })),
       paymentMethods: PAYMENT_METHODS.filter((m) => settings.paymentMethods[m].enabled).map((m) => ({
         method: m,
         instructions: instructionsFor(settings, m, locale),
@@ -199,7 +222,7 @@ export class OrdersService {
     });
   }
 
-  async create(user: AuthUser, dto: CreateOrderDto, ip?: string) {
+  async create(user: AuthUser, dto: CreateOrderDto, ip?: string, viewer?: 'en' | 'ar') {
     const settings = await this.settings.get();
     if (!settings.paymentMethods[dto.paymentMethod as keyof OrderSettings['paymentMethods']]?.enabled) {
       throw new BadRequestException('This payment method is not available');
@@ -207,7 +230,9 @@ export class OrdersService {
     if (dto.organizationId) await this.access.requireMember(user, dto.organizationId, 'ADMIN');
     const phone = normalizePhone(dto.shipPhone);
     if (!phone) throw new BadRequestException('Enter a valid phone number');
-    const price = quote(settings, dto.cardType, dto.quantity);
+    if (!dto.materialId && !dto.cardType) throw new BadRequestException('Choose a material');
+    const material = findMaterial(settings, dto.materialId, dto.cardType);
+    const price = quote(settings, material, dto.quantity);
 
     let order: CardOrder | null = null;
     for (let attempt = 0; attempt < 3 && !order; attempt++) {
@@ -217,7 +242,10 @@ export class OrdersService {
             number: `ORD-${randomString(6, '23456789ABCDEFGHJKLMNPQRSTUVWXYZ')}`,
             userId: user.id,
             organizationId: dto.organizationId ?? null,
-            cardType: dto.cardType,
+            cardType: material.inventoryType,
+            materialId: material.id,
+            materialName: { en: material.nameEn || material.nameAr, ar: material.nameAr || material.nameEn },
+            materialImageUrl: material.imageUrl,
             quantity: dto.quantity,
             ...price,
             paymentMethod: dto.paymentMethod,
@@ -247,7 +275,7 @@ export class OrdersService {
     this.emailCustomer(full, settings);
     await this.notifications.alertAdmins({
       type: 'order.new',
-      subject: `New order ${order.number}: ${order.quantity} × ${order.cardType}`,
+      subject: `New order ${order.number}: ${order.quantity} × ${material.nameEn || material.nameAr}`,
       lines: [
         `Customer: ${full.user.name ?? full.user.email}${full.organization ? ` (${full.organization.name})` : ''}`,
         `Total: ${formatMoney('en', order.total, order.currency)} · ${order.paymentMethod}`,
@@ -257,7 +285,7 @@ export class OrdersService {
       cta: 'Open order',
       idempotencyKey: `order-new-${order.id}`,
     });
-    return this.presentCustomer(full, settings, await this.localeOf(user.id));
+    return this.presentCustomer(full, settings, await this.localeOf(user.id, viewer));
   }
 
   /** Customer view: no internal notes. */
@@ -283,28 +311,28 @@ export class OrdersService {
     return { OR: [{ userId: user.id }, { organizationId: { in: adminOf.map((m) => m.organizationId) } }] };
   }
 
-  async listMine(user: AuthUser) {
+  async listMine(user: AuthUser, viewer?: 'en' | 'ar') {
     const items = await this.prisma.cardOrder.findMany({
       where: await this.visibleWhere(user),
       orderBy: { createdAt: 'desc' },
       take: 100,
       include: ORDER_INCLUDE,
     });
-    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id)]);
+    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id, viewer)]);
     return items.map((o) => this.presentCustomer(o, settings, locale));
   }
 
-  async getMine(user: AuthUser, id: string) {
+  async getMine(user: AuthUser, id: string, viewer?: 'en' | 'ar') {
     const o = await this.prisma.cardOrder.findFirst({ where: { AND: [{ id }, await this.visibleWhere(user)] }, include: ORDER_INCLUDE });
     if (!o) throw new NotFoundException();
-    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id)]);
+    const [settings, locale] = await Promise.all([this.settings.get(), this.localeOf(user.id, viewer)]);
     return this.presentCustomer(o, settings, locale);
   }
 
-  async cancelMine(user: AuthUser, id: string, ip?: string) {
+  async cancelMine(user: AuthUser, id: string, ip?: string, viewer?: 'en' | 'ar') {
     const o = await this.getMine(user, id);
     if (o.status !== 'PENDING') throw new BadRequestException('Only orders that are not confirmed yet can be cancelled. Contact support.');
-    return this.applyUpdate(user, o.id, { status: 'CANCELLED' }, ip, false);
+    return this.applyUpdate(user, o.id, { status: 'CANCELLED' }, ip, false, viewer);
   }
 
   // ── admin ────────────────────────────────────────────────
@@ -426,7 +454,7 @@ export class OrdersService {
     return this.applyUpdate(admin, id, dto, ip, true);
   }
 
-  private async applyUpdate(actor: AuthUser, id: string, dto: AdminUpdateOrderDto, ip: string | undefined, isAdmin: boolean) {
+  private async applyUpdate(actor: AuthUser, id: string, dto: AdminUpdateOrderDto, ip: string | undefined, isAdmin: boolean, viewer?: 'en' | 'ar') {
     const o = await this.prisma.cardOrder.findUnique({ where: { id }, include: { _count: { select: { cards: true } } } });
     if (!o) throw new NotFoundException();
     if (!isAdmin && (dto.paymentStatus || dto.carrier || dto.trackingRef || dto.adminNote || dto.paymentRef)) {
@@ -502,12 +530,12 @@ export class OrdersService {
       await this.notifications.alertAdmins({
         type: 'order.cancelled',
         subject: `Order ${o.number} was cancelled by the customer`,
-        lines: [`${o.quantity} × ${o.cardType}`],
+        lines: [`${o.quantity} × ${(o.materialName as { en?: string } | null)?.en ?? o.cardType}`],
         link: `/admin/orders/${o.id}`,
         cta: 'Open order',
       });
     }
-    const view = isAdmin ? this.present(updated, settings) : this.presentCustomer(updated, settings, await this.localeOf(actor.id));
+    const view = isAdmin ? this.present(updated, settings) : this.presentCustomer(updated, settings, await this.localeOf(actor.id, viewer));
     return view;
   }
 
@@ -525,30 +553,30 @@ export class OrdersController {
   constructor(private readonly svc: OrdersService) {}
 
   @Get('orders/catalog')
-  catalog(@CurrentUser() user: AuthUser) {
-    return this.svc.catalog(user);
+  catalog(@CurrentUser() user: AuthUser, @Req() req: AppRequest) {
+    return this.svc.catalog(user, uiLocale(req));
   }
 
   @Get('orders')
-  listMine(@CurrentUser() user: AuthUser) {
-    return this.svc.listMine(user);
+  listMine(@CurrentUser() user: AuthUser, @Req() req: AppRequest) {
+    return this.svc.listMine(user, uiLocale(req));
   }
 
   @Post('orders')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateOrderDto, @Req() req: AppRequest) {
-    return this.svc.create(user, dto, clientIp(req));
+    return this.svc.create(user, dto, clientIp(req), uiLocale(req));
   }
 
   @Get('orders/:id')
-  getMine(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.svc.getMine(user, id);
+  getMine(@CurrentUser() user: AuthUser, @Param('id') id: string, @Req() req: AppRequest) {
+    return this.svc.getMine(user, id, uiLocale(req));
   }
 
   @Post('orders/:id/cancel')
   @HttpCode(200)
   cancel(@CurrentUser() user: AuthUser, @Param('id') id: string, @Req() req: AppRequest) {
-    return this.svc.cancelMine(user, id, clientIp(req));
+    return this.svc.cancelMine(user, id, clientIp(req), uiLocale(req));
   }
 
   @PlatformAdmin()

@@ -17,6 +17,7 @@ export interface AdminOrder {
   id: string;
   number: string;
   cardType: string;
+  materialName: { en: string; ar: string } | null;
   quantity: number;
   /** Money values are in piastres (1/100 EGP). */
   unitPrice: number;
@@ -266,4 +267,9 @@ export function cnTab(active: boolean): string {
  */
 export function requestTime(): number {
   return Date.now();
+}
+
+/** Material name for admin screens (English, falling back to Arabic, then the stock type). */
+export function materialOf(o: { materialName: { en: string; ar: string } | null; cardType: string }): string {
+  return o.materialName?.en || o.materialName?.ar || humanize(o.cardType);
 }

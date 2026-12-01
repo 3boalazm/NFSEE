@@ -279,13 +279,13 @@ enum LinkKind {
 // ─────────────────────────────────────────────────────────────
 
 model CardBatch {
-  id        String   @id @default(cuid())
-  name      String
-  chipType  ChipType @default(NTAG215)
-  cardType  CardType @default(PVC_STANDARD)
-  quantity  Int
-  notes     String?
-  createdAt DateTime @default(now())
+  id               String   @id @default(cuid())
+  name             String
+  chipType         ChipType @default(NTAG215)
+  cardType         CardType @default(PVC_STANDARD)
+  quantity         Int
+  notes            String?
+  createdAt        DateTime @default(now())
 
   cards Card[]
 
@@ -619,13 +619,18 @@ model CardOrder {
   // set when ordered for an organization (cards are allocated to it)
   organizationId String?
 
-  cardType  CardType @default(PVC_STANDARD)
-  quantity  Int
+  // inventory stock the cards are taken from (set from the material)
+  cardType         CardType @default(PVC_STANDARD)
+  // material chosen from the admin-managed catalog, copied at order time
+  materialId       String?
+  materialName     Json? // { en, ar }
+  materialImageUrl String?
+  quantity         Int
   // amounts in the smallest currency unit (piastres for EGP)
-  unitPrice Int
-  shipping  Int
-  total     Int
-  currency  String   @default("EGP")
+  unitPrice        Int
+  shipping         Int
+  total            Int
+  currency         String   @default("EGP")
 
   status        OrderStatus   @default(PENDING)
   paymentMethod PaymentMethod

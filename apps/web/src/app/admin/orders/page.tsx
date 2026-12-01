@@ -16,6 +16,7 @@ import {
   pageParam,
   param,
   qs,
+  materialOf,
 } from "../_components/shared";
 
 export const metadata = { title: "Orders" };
@@ -87,7 +88,7 @@ export default async function AdminOrdersPage(props: PageProps<"/admin/orders">)
                   {o.organization && <div className="max-w-[16rem] truncate text-xs text-muted">{o.organization.name}</div>}
                 </Td>
                 <Td className="whitespace-nowrap">
-                  {humanize(o.cardType)} <span className="text-muted">× {nf.format(o.quantity)}</span>
+                  {materialOf(o)} <span className="text-muted">× {nf.format(o.quantity)}</span>
                 </Td>
                 <Td className="whitespace-nowrap text-right tabular-nums">{fmtMoney(o.total, o.currency)}</Td>
                 <Td>

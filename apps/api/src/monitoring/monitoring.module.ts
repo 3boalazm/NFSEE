@@ -20,6 +20,7 @@ import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import { PlatformAdmin, Public } from '../common/auth.js';
+import { requestLocale, translateErrorBody } from '../common/error-i18n.js';
 import { Throttle } from '../common/throttle.js';
 import { runInBackground } from '../mail/mail.module.js';
 import { NotificationsService } from '../notifications/notifications.module.js';
@@ -145,12 +146,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (res.headersSent) return;
+    // customer-facing errors in the visitor's language; the admin console is English-only
+    const locale = /^\/(admin|cron)(\/|$)/.test(req.path) ? 'en' : requestLocale(req);
     if (exception instanceof HttpException) {
       const body = exception.getResponse();
-      res.status(status).json(typeof body === 'string' ? { statusCode: status, message: body } : body);
+      res.status(status).json(translateErrorBody(typeof body === 'string' ? { statusCode: status, message: body } : body, locale));
       return;
     }
-    res.status(500).json({ statusCode: 500, message: 'Internal server error' });
+    res.status(500).json(translateErrorBody({ statusCode: 500, message: 'Internal server error' }, locale));
   }
 }
 

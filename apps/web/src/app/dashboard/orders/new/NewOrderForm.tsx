@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Button, cn, ErrorText, Field, Input, PageHeader, Panel, Select, Textarea } from "@/components/ui";
 import { formatMoney, formatNumber, useI18n } from "@/i18n/client";
 import { api, errorMessage } from "@/lib/api.client";
-import type { Order, OrderCardType, OrderCatalog, PaymentMethod } from "@/lib/types";
+import type { Order, OrderCatalog, PaymentMethod } from "@/lib/types";
 
 const OPTION =
   "flex cursor-pointer gap-3 rounded-xl border border-border bg-surface p-4 transition-colors hover:bg-black/[0.02] has-[:checked]:border-foreground has-[:checked]:ring-1 has-[:checked]:ring-foreground has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand";
@@ -25,7 +25,7 @@ export function NewOrderForm({
   const router = useRouter();
   const money = (n: number) => formatMoney(n, catalog.currency, locale);
 
-  const [cardType, setCardType] = useState<OrderCardType>(catalog.cardTypes[0]?.type ?? "PVC_STANDARD");
+  const [materialId, setMaterialId] = useState<string>(catalog.materials[0]?.id ?? "");
   const [qtyText, setQtyText] = useState("1");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(catalog.paymentMethods[0]?.method ?? "CASH_ON_DELIVERY");
   const [organizationId, setOrganizationId] = useState("");
@@ -40,7 +40,8 @@ export function NewOrderForm({
   const parsed = Number.parseInt(qtyText, 10);
   const qtyValid = Number.isInteger(parsed) && parsed >= 1 && parsed <= catalog.maxQuantity;
   const quantity = qtyValid ? parsed : 0;
-  const unitPrice = catalog.cardTypes.find((c) => c.type === cardType)?.unitPrice ?? 0;
+  const material = catalog.materials.find((m) => m.id === materialId);
+  const unitPrice = material?.unitPrice ?? 0;
   const subtotal = unitPrice * quantity;
   const freeShip = catalog.freeShippingFromQty !== null && quantity >= catalog.freeShippingFromQty;
   const shipping = freeShip ? 0 : catalog.shipping;
@@ -60,7 +61,7 @@ export function NewOrderForm({
       const order = await api<Order>("/orders", {
         method: "POST",
         body: {
-          cardType,
+          materialId,
           quantity,
           paymentMethod,
           ...(organizationId ? { organizationId } : {}),
@@ -92,20 +93,20 @@ export function NewOrderForm({
             <div className="space-y-5">
               <fieldset>
                 <legend className="sr-only">{t.orders.cardType}</legend>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {catalog.cardTypes.map((c) => (
-                    <label key={c.type} className={OPTION}>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {catalog.materials.map((c) => (
+                    <label key={c.id} className={cn(OPTION, "flex-col gap-2 p-3")}>
                       <input
                         type="radio"
-                        name="cardType"
-                        value={c.type}
-                        checked={cardType === c.type}
-                        onChange={() => setCardType(c.type)}
+                        name="materialId"
+                        value={c.id}
+                        checked={materialId === c.id}
+                        onChange={() => setMaterialId(c.id)}
                         className="sr-only"
                       />
-                      <CardSwatch type={c.type} />
+                      <MaterialImage url={c.imageUrl} />
                       <span className="min-w-0">
-                        <span className="block text-sm font-semibold">{t.orders.cardTypes[c.type]}</span>
+                        <span className="block text-sm font-semibold">{(locale === "ar" ? c.nameAr : c.nameEn) || c.name}</span>
                         <span className="mt-0.5 block text-sm tabular-nums text-muted">
                           {money(c.unitPrice)} <span className="text-xs">/ {t.orders.perCard}</span>
                         </span>
@@ -251,11 +252,11 @@ export function NewOrderForm({
               </div>
             </dl>
             <div className="mt-3 text-xs text-muted">
-              {t.orders.cardTypes[cardType]} · {t.orders.paymentMethods[paymentMethod]}
+              {material && ((locale === "ar" ? material.nameAr : material.nameEn) || material.name)} · {t.orders.paymentMethods[paymentMethod]}
             </div>
             <div className="mt-5 space-y-3">
               <ErrorText>{error}</ErrorText>
-              <Button type="submit" className="w-full" loading={busy} disabled={!qtyValid || catalog.cardTypes.length === 0}>
+              <Button type="submit" className="w-full" loading={busy} disabled={!qtyValid || !material}>
                 {t.orders.place}
               </Button>
               <p className="text-center text-xs text-muted">{t.orders.placeHint}</p>
@@ -267,14 +268,12 @@ export function NewOrderForm({
   );
 }
 
-function CardSwatch({ type }: { type: OrderCardType }) {
+/** Admin-uploaded material photo, or a neutral card shape when there is none. */
+function MaterialImage({ url }: { url: string | null }) {
+  const box = "aspect-[8/5] w-full rounded-lg ring-1 ring-inset ring-black/10";
+  if (!url) return <span aria-hidden className={cn(box, "bg-gradient-to-br from-foreground to-zinc-700")} />;
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "mt-0.5 h-8 w-12 shrink-0 rounded-md ring-1 ring-inset ring-black/10",
-        type === "METAL" ? "bg-gradient-to-br from-zinc-300 via-zinc-100 to-zinc-400" : "bg-gradient-to-br from-foreground to-zinc-700",
-      )}
-    />
+    // eslint-disable-next-line @next/next/no-img-element -- admin uploads from Blob or local disk; no fixed host for next/image
+    <img src={url} alt="" loading="lazy" className={cn(box, "object-cover")} />
   );
 }

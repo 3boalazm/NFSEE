@@ -196,7 +196,8 @@ export interface OrderCatalog {
   /** orders with at least this many cards ship free; null = never */
   freeShippingFromQty: number | null;
   maxQuantity: number;
-  cardTypes: { type: OrderCardType; unitPrice: number }[];
+  /** admin-managed materials; name is already in the viewer's language */
+  materials: { id: string; name: string; nameEn: string; nameAr: string; unitPrice: number; imageUrl: string | null }[];
   paymentMethods: { method: PaymentMethod; instructions: string | null }[];
 }
 
@@ -204,6 +205,9 @@ export interface Order {
   id: string;
   number: string;
   cardType: OrderCardType;
+  materialId: string | null;
+  materialName: { en: string; ar: string } | null;
+  materialImageUrl: string | null;
   quantity: number;
   unitPrice: number;
   shipping: number;

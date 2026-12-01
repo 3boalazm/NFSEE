@@ -3,7 +3,8 @@ import { dayKeyIn, endOfDayIn } from '../common/time.js';
 import { followUpDigestEmail, orderStatusEmail, privacyVerifyEmail } from '../mail/templates-ops.js';
 import { fingerprint } from '../monitoring/monitoring.module.js';
 import { canTransition } from '../orders/orders.module.js';
-import { DEFAULT_ORDER_SETTINGS, instructionsFor, mergeOrderSettings, quote, validateOrderSettings } from '../orders/order-settings.js';
+import { requestLocale, translateErrorBody, translateMessage } from '../common/error-i18n.js';
+import { DEFAULT_ORDER_SETTINGS, findMaterial, instructionsFor, mergeOrderSettings, quote, validateOrderSettings } from '../orders/order-settings.js';
 
 describe('time helpers', () => {
   it('end of day is computed in Cairo, not UTC', () => {
@@ -29,13 +30,16 @@ describe('orders', () => {
 
   it('quotes in piastres with shipping, free shipping and limits', () => {
     const st = { ...DEFAULT_ORDER_SETTINGS, freeShippingFromQty: 10 };
-    const p = quote(st, 'PVC_STANDARD', 3);
-    expect(p.total).toBe(st.cardTypes.PVC_STANDARD.unitPrice * 3 + st.shipping);
-    expect(quote(st, 'PVC_STANDARD', 10).shipping).toBe(0);
-    expect(() => quote(st, 'SECURE', 1)).toThrow();
-    expect(() => quote(st, 'PVC_STANDARD', st.maxQuantity + 1)).toThrow();
-    const metalOff = { ...st, cardTypes: { ...st.cardTypes, METAL: { enabled: false, unitPrice: 1 } } };
-    expect(() => quote(metalOff, 'METAL', 1)).toThrow();
+    const pvc = findMaterial(st, 'pvc');
+    const p = quote(st, pvc, 3);
+    expect(p.total).toBe(pvc.unitPrice * 3 + st.shipping);
+    expect(quote(st, pvc, 10).shipping).toBe(0);
+    expect(() => quote(st, pvc, st.maxQuantity + 1)).toThrow();
+    expect(() => findMaterial(st, 'wood')).toThrow();
+    const metalOff = { ...st, materials: st.materials.map((m) => (m.id === 'metal' ? { ...m, enabled: false } : m)) };
+    expect(() => findMaterial(metalOff, 'metal')).toThrow();
+    // older clients send cardType instead of materialId
+    expect(findMaterial(st, undefined, 'METAL').id).toBe('metal');
   });
 });
 
@@ -82,10 +86,16 @@ describe('order settings', () => {
     expect(validateOrderSettings(valid())).toEqual(DEFAULT_ORDER_SETTINGS);
   });
 
+  it('accepts a new material with an uploaded image', () => {
+    const s = valid();
+    s.materials.push({ id: 'wood', nameEn: 'Wood', nameAr: 'خشب', unitPrice: 50000, imageUrl: 'https://x.public.blob.vercel-storage.com/images/a.webp', enabled: true, inventoryType: 'PVC_STANDARD' });
+    expect(validateOrderSettings(s).materials).toHaveLength(3);
+  });
+
   it('lists every problem at once', () => {
     const s = valid();
-    s.cardTypes.PVC_STANDARD.enabled = false;
-    s.cardTypes.METAL.enabled = false;
+    s.materials = s.materials.map((m: object) => ({ ...m, enabled: false }));
+    s.materials.push({ id: 'pvc', nameEn: '', nameAr: '', unitPrice: 1, imageUrl: 'javascript:alert(1)', enabled: false, inventoryType: 'WOOD' });
     s.paymentMethods.INSTAPAY.enabled = true;
     s.shipping = -5;
     try {
@@ -95,7 +105,11 @@ describe('order settings', () => {
       const msg = (e as { getResponse: () => { message: string[] } }).getResponse().message;
       expect(msg).toEqual(
         expect.arrayContaining([
-          'Enable at least one card type',
+          'Enable at least one material',
+          'Material 3: add a name',
+          'Material 3: duplicate id',
+          'Material 3: image must be an uploaded image',
+          'Material 3: choose the inventory stock',
           'Add payment details for InstaPay before enabling it',
           expect.stringContaining('Shipping'),
         ]),
@@ -103,18 +117,18 @@ describe('order settings', () => {
     }
   });
 
-  it('requires a price for enabled card types and at least one payment method', () => {
+  it('requires a price for enabled materials and at least one payment method', () => {
     const s = valid();
-    s.cardTypes.METAL.unitPrice = 0;
+    s.materials[1].unitPrice = 0;
     s.paymentMethods.CASH_ON_DELIVERY.enabled = false;
     expect(() => validateOrderSettings(s)).toThrow();
   });
 
-  it('merges older stored JSON over defaults', () => {
-    const m = mergeOrderSettings({ shipping: 5000, cardTypes: { METAL: { unitPrice: 99900 } } });
+  it('converts settings saved before materials existed', () => {
+    const m = mergeOrderSettings({ shipping: 5000, cardTypes: { METAL: { unitPrice: 99900, enabled: false } } });
     expect(m.shipping).toBe(5000);
-    expect(m.cardTypes.METAL).toEqual({ enabled: true, unitPrice: 99900 });
-    expect(m.cardTypes.PVC_STANDARD).toEqual(DEFAULT_ORDER_SETTINGS.cardTypes.PVC_STANDARD);
+    expect(m.materials.find((x) => x.id === 'metal')).toMatchObject({ unitPrice: 99900, enabled: false, inventoryType: 'METAL' });
+    expect(m.materials.find((x) => x.id === 'pvc')).toEqual(DEFAULT_ORDER_SETTINGS.materials[0]);
   });
 
   it('shows instructions in the viewer language with fallback', () => {
@@ -124,5 +138,27 @@ describe('order settings', () => {
     s.paymentMethods.INSTAPAY.instructionsAr = 'ادفع على x@instapay';
     expect(instructionsFor(s, 'INSTAPAY', 'ar')).toBe('ادفع على x@instapay');
     expect(instructionsFor(s, 'CASH_ON_DELIVERY', 'en')).toBeNull();
+  });
+});
+
+describe('Arabic error messages', () => {
+  it('translates fixed, dynamic and validation messages', () => {
+    expect(translateMessage('Invalid code', 'ar')).toBe('الكود غلط');
+    expect(translateMessage('You can order up to 50 cards at once', 'ar')).toBe('أقصى عدد في الطلب الواحد 50 كارت');
+    expect(translateMessage('shipName must be longer than or equal to 2 characters', 'ar')).toBe('اسم المستلم: 2 حروف على الأقل');
+    expect(translateMessage('email must be an email', 'ar')).toBe('الإيميل: اكتب إيميل صحيح');
+    expect(translateMessage('property foo should not exist', 'ar')).toBe('الحقل foo مش مسموح بيه');
+  });
+
+  it('keeps English for English visitors and unknown messages', () => {
+    expect(translateMessage('Invalid code', 'en')).toBe('Invalid code');
+    expect(translateMessage('Some brand new message', 'ar')).toBe('Some brand new message');
+  });
+
+  it('translates arrays in error bodies and picks the locale from cookie, then header', () => {
+    expect(translateErrorBody({ statusCode: 400, message: ['Invalid code', 'x'] }, 'ar')).toEqual({ statusCode: 400, message: ['الكود غلط', 'x'] });
+    expect(requestLocale({ headers: {}, cookies: { nfsee_locale: 'ar' } })).toBe('ar');
+    expect(requestLocale({ headers: { 'accept-language': 'ar-EG,ar;q=0.9' } })).toBe('ar');
+    expect(requestLocale({ headers: { 'accept-language': 'ar-EG' }, cookies: { nfsee_locale: 'en' } })).toBe('en');
   });
 });

@@ -11,6 +11,7 @@ import {
   nf,
   ORDER_STATUS_COLOR,
   PAYMENT_STATUS_COLOR,
+  materialOf,
 } from "../../_components/shared";
 import { AdminNotePanel, Fulfilment, PaymentPanel, StatusActions } from "./OrderControls";
 
@@ -54,7 +55,7 @@ export default async function AdminOrderPage(props: PageProps<"/admin/orders/[id
         </Link>
         <PageHeader
           title={`Order ${o.number}`}
-          subtitle={`${humanize(o.cardType)} × ${nf.format(o.quantity)} · ${money(o.total)} · placed ${fmtDate(o.createdAt)}`}
+          subtitle={`${materialOf(o)} × ${nf.format(o.quantity)} · ${money(o.total)} · placed ${fmtDate(o.createdAt)}`}
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Badge color={ORDER_STATUS_COLOR[o.status] ?? "gray"}>{humanize(o.status)}</Badge>
@@ -145,7 +146,7 @@ export default async function AdminOrderPage(props: PageProps<"/admin/orders/[id
           <Panel title="Summary">
             <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm">
               <dt className="text-muted">
-                {humanize(o.cardType)} × {nf.format(o.quantity)} @ {money(o.unitPrice)}
+                {materialOf(o)} × {nf.format(o.quantity)} @ {money(o.unitPrice)}
               </dt>
               <dd className="text-right tabular-nums">{money(o.unitPrice * o.quantity)}</dd>
               <dt className="text-muted">Shipping</dt>
