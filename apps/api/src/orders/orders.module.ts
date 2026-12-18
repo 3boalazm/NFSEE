@@ -577,7 +577,7 @@ export class OrdersService {
           action: statusChanged ? `order.status.${dto.status!.toLowerCase()}` : 'order.update',
           entityType: 'card_order',
           entityId: o.id,
-          meta: { ...dto },
+          meta: Object.assign({}, dto) as Prisma.InputJsonObject,
           ip,
         },
         tx,

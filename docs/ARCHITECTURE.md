@@ -39,6 +39,8 @@ Exchange   → Consent row + Contact (dedupe) + ContactExchange + activity + not
 
 ## 3. Analytics definitions (shown in the UI)
 
+See [ANALYTICS.md](ANALYTICS.md) for the event dictionary, metric definitions, privacy rules, and planned North Star metrics.
+
 | Metric | Definition |
 | --- | --- |
 | NFC-attributed opens | `CARD_OPEN` with source NFC: the server received a request on the card URL. **Not proof of a physical tap**, since links can be copied. |

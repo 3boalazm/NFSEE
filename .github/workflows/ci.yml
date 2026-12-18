@@ -92,3 +92,60 @@ jobs:
         run: npm run lint -w web
       - name: Build
         run: npm run build -w web
+
+  browser-e2e:
+    name: Browser E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nfsee
+          POSTGRES_PASSWORD: nfsee
+          POSTGRES_DB: nfsee
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nfsee"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://nfsee:nfsee@localhost:5432/nfsee
+      PUBLIC_WEB_URL: http://127.0.0.1:3000
+      API_URL: http://127.0.0.1:4000
+      E2E_API_URL: http://127.0.0.1:4000
+      PORT: '4000'
+      OTP_DEV_LOG: 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Generate Prisma client
+        working-directory: apps/api
+        run: npx prisma generate
+      - name: Migrate and seed
+        working-directory: apps/api
+        run: |
+          npx prisma migrate deploy
+          npm run db:seed
+      - name: Build API
+        run: npm run build -w api
+      - name: Build web
+        run: npm run build -w web
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run browser tests
+        run: npm run test:e2e -w web
+      - name: Upload browser artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: |
+            apps/web/test-results/
+            apps/web/playwright-report/
+          if-no-files-found: ignore

@@ -42,7 +42,13 @@ export function toVCard(c: VCardInput): string {
 
 function csvCell(v: unknown): string {
   if (v === null || v === undefined) return '';
-  let s = v instanceof Date ? v.toISOString() : Array.isArray(v) ? v.join('; ') : String(v);
+  let s: string;
+  if (v instanceof Date) s = v.toISOString();
+  else if (Array.isArray(v)) s = v.join('; ');
+  else if (typeof v === 'object') s = JSON.stringify(v) ?? '';
+  else if (typeof v === 'string') s = v;
+  else if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') s = String(v);
+  else s = JSON.stringify(v) ?? '';
   // Prevent CSV/formula injection when opened in spreadsheet apps
   if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

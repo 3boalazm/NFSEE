@@ -370,7 +370,7 @@ export class AdminService {
     }
     const user = await this.prisma.user.update({ where: { id }, data: dto });
     if (dto.status === 'SUSPENDED') await this.prisma.session.deleteMany({ where: { userId: id } });
-    await this.audit.log({ actorUserId: admin.id, action: 'admin.user.update', entityType: 'user', entityId: id, meta: { ...dto }, ip });
+    await this.audit.log({ actorUserId: admin.id, action: 'admin.user.update', entityType: 'user', entityId: id, meta: Object.assign({}, dto) as Prisma.InputJsonObject, ip });
     return user;
   }
 

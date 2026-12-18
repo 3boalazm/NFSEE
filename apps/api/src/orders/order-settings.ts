@@ -147,7 +147,7 @@ export function validateOrderSettings(input: unknown): OrderSettings {
     const img = v['imageUrl'];
     let imageUrl: string | null = null;
     if (img !== null && img !== undefined && img !== '') {
-      if (typeof img !== 'string' || img.length > 500 || !(/^https:\/\//.test(img) || /^\/api\/uploads\/[\w.-]+$/.test(img))) {
+      if (typeof img !== 'string' || img.length > 500 || !(img.startsWith('https://') || /^\/api\/uploads\/[\w.-]+$/.test(img))) {
         errors.push(`${label}: image must be an uploaded image`);
       } else imageUrl = img;
     }
