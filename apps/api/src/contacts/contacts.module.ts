@@ -257,7 +257,7 @@ export class ContactsService {
         take: 1000,
       }),
     ]);
-    const allTags = [...new Set(tagRows.flatMap((r) => r.tags))].sort();
+    const allTags = [...new Set(tagRows.flatMap((r) => r.tags))].sort((a, b) => a.localeCompare(b));
     return { items, total, page, pageSize, tags: allTags };
   }
 
@@ -384,7 +384,7 @@ export class ContactsService {
   }
 
   async exportRows(user: AuthUser, q: ContactQuery) {
-    const where = await this.buildWhere(user, { ...q, status: q.status });
+    const where = await this.buildWhere(user, q);
     if (!q.status) delete where.status; // exports include archived unless filtered
     return this.prisma.contact.findMany({
       where,

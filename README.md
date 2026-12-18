@@ -13,7 +13,7 @@ docs/
 
 ## Run locally
 
-Requirements: Node 22+ (tested on Node 26), npm 11. No Docker needed: `prisma dev` runs a local Postgres.
+Requirements: Node 24.x (see `.nvmrc`; CI uses Node 24), npm 11+. No Docker needed: `prisma dev` runs a local Postgres.
 
 ```bash
 npm install
@@ -49,13 +49,24 @@ Try: sign in as demo → **My Cards → Activate a card** with a code from that 
 ### Tests
 
 ```bash
+# Unit tests (Prisma is mocked; no running database required)
+npm test -w api
+
+# End-to-end smoke test against a running, seeded API
 cd apps/api
 node test/smoke.mjs   # 43 end-to-end acceptance checks against the running API
+
+# Browser E2E (after building both apps and installing Chromium)
+cd ../..
+npx playwright install chromium
+npm run test:e2e -w web
 ```
 
 The smoke test consumes seed activation codes, so it passes once per fresh database; reset with `npx prisma migrate reset --force && npm run db:seed`.
 
-CI (`.github/workflows/ci.yml`) runs on every push and pull request: API typecheck, lint, unit tests, then migrations + seed on a fresh Postgres and the full smoke test against the built API; web typecheck, lint and production build.
+Browser E2E uses a disposable seeded database and creates its own card inventory for the activation test. See [the browser E2E guide](apps/web/tests/e2e/README.md) for environment variables, server startup, and artifacts.
+
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: API typecheck, lint, unit tests, then migrations + seed on a fresh Postgres and the full smoke test against the built API; web typecheck, lint and production build; and a Playwright Chromium job with its own fresh database.
 
 ## Key URLs
 
@@ -88,6 +99,7 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request: API typeche
 - **Card orders:** platform admins manage the catalog in `/admin/settings`: materials (English and Arabic name, price, optional photo, on/off). Inventory batches are created per material in `/admin/inventory`, which also shows available and reserved stock per material; orders are filled only from their material's stock, and a material with stock or open orders can be turned off but not removed. For custom-printed orders, use **Make a batch for this order** on the order page: the cards are made for that order only and never enter general stock. Customers can upload their logo (PNG, JPG, WebP or PDF, up to 4 MB) with the order and change it until production starts; it shows on the admin order page with a download button, shipping with an optional free-shipping threshold, the per-order limit, and payment methods (cash on delivery, InstaPay, bank transfer) with bilingual payment details. Changes apply to new orders immediately; placed orders keep the material name, photo and price they were ordered with.
 - **Language of errors:** the API answers in the visitor's language (the `nfsee_locale` cookie the web app forwards, else `Accept-Language`). Arabic texts live in `apps/api/src/common/error-i18n.ts`; add new user-facing messages there. Admin endpoints stay English.
 - **Error monitoring:** API 5xx errors, Next.js server errors and browser errors are grouped in `/admin/errors`. Platform admins get an email for each new error or regression (at most 10 per hour per instance).
+- **Fonts:** Inter and Cairo variable fonts are bundled locally through Fontsource, so the web build does not need to fetch Google Fonts.
 
 Gotchas we hit, so you don't hit them again:
 - Vercel's function loader can't `require()` ESM. Nest 12 is ESM-only, so CommonJS Nest add-ons (like `@nestjs/throttler`) crash at runtime even though they work locally. `src/common/throttle.ts` replaces the throttler.

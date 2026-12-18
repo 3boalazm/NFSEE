@@ -49,6 +49,8 @@ const DESIGN_ALLOWED: Record<string, string> = { ...ALLOWED, 'application/pdf': 
 export function cleanFileName(name: string | undefined, ext: string): string {
   // multer decodes the name as latin1; recover UTF-8 (Arabic file names)
   let n = name ? Buffer.from(name, 'latin1').toString('utf8') : '';
+  // Control characters are intentionally removed from customer-supplied filenames.
+  // eslint-disable-next-line no-control-regex
   n = n.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   return n || `logo.${ext}`;
 }

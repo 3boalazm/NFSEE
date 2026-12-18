@@ -22,6 +22,8 @@ export async function api<T = unknown>(
     body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
   });
   if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/public")) {
+    // Full navigation is intentional so protected server layouts re-read the session.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = "/login";
   }
   if (!res.ok) {

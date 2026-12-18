@@ -8,6 +8,9 @@
   --border: #e6e6ea;
   --brand: #4f46e5;
   --brand-fg: #ffffff;
+  /* Fontsource files are bundled locally; no Google Fonts request at build time. */
+  --font-inter: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-cairo: "Cairo Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
 @theme inline {
